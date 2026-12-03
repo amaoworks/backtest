@@ -1,0 +1,26 @@
+{
+  "config": {
+    "strategy": "intraday",
+    "strategyKind": "intraday",
+    "name": "日内做 T",
+    "dataKey": "intraday",
+    "start": "2026-04-06",
+    "end": "2026-05-01",
+    "capital": 9500,
+    "allocation": 100,
+    "feeBps": 1,
+    "slipBps": 2,
+    "stopLoss": 0,
+    "takeProfit": 0,
+    "params": {
+      "baseShares": 100,
+      "orderShares": 100,
+      "maxShares": 200,
+      "entryCents": 6,
+      "targetCents": 13,
+      "costCents": 0,
+      "fillRule": "through"
+    }
+  },
+  "error": "INSUFFICIENT_CAPITAL"
+}

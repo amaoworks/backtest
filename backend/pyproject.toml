@@ -1,0 +1,50 @@
+[project]
+name = "backtest"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic==1.20.1",
+    "authlib==1.9.11",
+    "exchange-calendars==4.13.4",
+    "fastapi==0.165.1",
+    "futu-api==10.9.6908",
+    "itsdangerous==2.2.0",
+    "nautilus-trader==1.231.0",
+    "pandas==3.1.2",
+    "pyarrow==26.0.1",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "sqlalchemy==2.0.58",
+    "uvicorn==0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx==0.29.0",
+    "pre-commit==4.7.0",
+    "pyright==1.1.414",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.6",
+]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP"]
+
+[tool.pyright]
+include = ["src", "tests"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+strict = ["src/backtest/engine", "src/backtest/results", "src/backtest/data"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

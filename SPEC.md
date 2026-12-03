@@ -527,6 +527,8 @@ class RawResult:
 - **结论 B（未通过）**：MVP 使用参考引擎上线，结果中 `meta.engine.name = "reference"`；NautilusTrader 推迟到参数扫描/多标的迭代再引入。逐笔差异与原因记录在 ADR。
 - 结论写入 `docs/adr/0001-engine-choice.md`，后续步骤不依赖具体引擎。
 
+第 1 步采用结论 A，默认引擎为 NautilusTrader。 [ADR 0001](./docs/adr/0001-engine-choice.md)
+
 ---
 
 ## 9. 任务队列与持久化
@@ -1003,7 +1005,7 @@ volumes: {backtest-data: {}, caddy-data: {}, web-dist: {}}
 | `JOB_TIMEOUT_SECONDS` | 任务超时 | `600` |
 | `MAX_ACTIVE_JOBS_PER_USER` / `MAX_QUEUED_JOBS` / `MAX_UPLOADS_PER_USER` | 限额 | `3` / `20` / `20` |
 | `MAX_RANGE_5M_DAYS` / `MAX_RANGE_1D_DAYS` | 区间上限 | `366` / `7300` |
-| `ENGINE` | `nautilus` / `reference` | 按 ADR 0001 |
+| `ENGINE` | `nautilus` / `reference` | `nautilus`（ADR 0001） |
 | `LOG_LEVEL` | 日志级别 | `INFO` |
 
 ### 14.4 备份与恢复
@@ -1053,7 +1055,7 @@ volumes: {backtest-data: {}, caddy-data: {}, web-dist: {}}
 | G04 | daily | `sma_cross` 5/20，投入 50% |
 | G05 | daily | `sma_cross` 10/30，起始日为第 60 个交易日（验证预热） |
 | G06 | daily | `sma_cross` 10/30，费率 0、滑点 0 |
-| G07 | daily | `sma_cross`，资金 50（买不起一股，验证撤单事件） |
+| G07 | daily | `sma_cross`，资金 50（信号出现时买不起一股，无委托；信号时可买、开盘跳空后买不起的撤单另测） |
 | G08 | intraday | `intraday_t` 默认（`through`） |
 | G09 | intraday | `intraday_t`，`touch` |
 | G10 | intraday | `intraday_t`，`cost_cents=1` |
