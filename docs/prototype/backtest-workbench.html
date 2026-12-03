@@ -1,0 +1,1354 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>量化回测工作台</title>
+<style>
+:root{color-scheme:dark;--bg:#0d131b;--panel:#131c27;--field:#101821;--line:#283545;--text:#eef4fb;--muted:#9baec1;--mint:#69e6bb;--blue:#94acf4;--red:#ff949e;--gold:#f0c984;--mono:"IBM Plex Mono",Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 Inter,"Microsoft YaHei","PingFang SC",system-ui,sans-serif}button,input,select{font:inherit}button,select{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,canvas:focus-visible{outline:2px solid var(--mint);outline-offset:3px}button{color:var(--text);border:1px solid var(--line);border-radius:8px;background:var(--field);padding:8px 12px;font-size:14px;white-space:nowrap}button:hover{border-color:#637b92}button:disabled{opacity:.45;cursor:default}button.primary{background:var(--mint);border-color:var(--mint);color:#0b2420;font-weight:750}button[aria-pressed=true]{color:var(--mint);background:#1a3332;border-color:#366559}h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,3vw,40px);letter-spacing:-.045em}h2{font-size:19px;letter-spacing:-.02em}h3{font-size:15px}small,.muted{color:var(--muted)}.num{font-family:var(--mono);font-variant-numeric:tabular-nums}.up{color:var(--mint)}.down{color:var(--red)}
+header{border-bottom:1px solid var(--line);background:#101923}.top{max-width:1530px;margin:auto;display:flex;align-items:center;justify-content:space-between;padding:15px 30px;gap:14px}.brand{display:flex;align-items:center;gap:11px;font-size:15px;font-weight:750}.mark{width:32px;height:32px;border-radius:8px;border:1px solid #366559;background:#18352e;display:flex;align-items:end;justify-content:center;gap:3px;padding:7px}.mark i{width:4px;background:var(--mint);border-radius:2px}.mark i:nth-child(1){height:6px}.mark i:nth-child(2){height:11px}.mark i:nth-child(3){height:16px}.top .muted{font-size:14px}
+.page{max-width:1530px;margin:0 auto;padding:26px 30px 40px}.heading{display:flex;justify-content:space-between;align-items:end;gap:16px;margin-bottom:22px}.heading p{color:var(--muted);margin-top:4px;font-size:14px}.actions,.buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.layout{display:grid;grid-template-columns:257px minmax(0,1fr);gap:18px;align-items:start}.main{min-width:0;display:grid;gap:16px}.panel,.metric{background:var(--panel);border:1px solid var(--line);border-radius:12px}.panel{padding:17px}.side{position:sticky;top:14px}.side form{display:grid;gap:13px;margin-top:14px}.field{display:grid;gap:5px;min-width:0;font-size:14px;color:#dbe5f1}.field span{display:flex;justify-content:space-between;gap:6px}.field em{font-style:normal;color:var(--muted);font-size:12px}input:not([type=range]),select{width:100%;min-width:0;background:var(--field);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:7px 9px;font-size:14px;height:36px}input[type=number]{font-family:var(--mono)}.pair{display:grid;grid-template-columns:1fr 1fr;gap:9px}#run{width:100%;margin-top:3px;padding:10px}.side .secondary{width:100%}.side-note{margin-top:12px;color:var(--muted);font-size:13px}.side details{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.metric{padding:12px 15px;min-height:99px}.metric .label,.metric small{display:block;font-size:13px}.metric .label{color:#b8c9da}.metric strong{display:block;font:700 clamp(16px,2.05vw,28px)/1.25 var(--mono);margin:4px 0;overflow-wrap:anywhere}.metric:first-child{border-color:#376355;background:#152722}.panel-head{display:flex;align-items:start;justify-content:space-between;gap:10px;margin-bottom:12px}.panel-head p{font-size:13px;color:var(--muted);margin-top:3px}.legend{display:flex;gap:14px;flex-wrap:wrap;margin:7px 0 2px;font-size:13px;color:var(--muted)}.legend span{display:inline-flex;align-items:center;gap:6px}.line{width:17px;height:3px;border-radius:3px;background:var(--mint)}.line.blue{background:var(--blue)}.line.dashed{background:none;border-top:2px dashed var(--gold);border-radius:0}.chart{width:100%;height:238px;display:block;cursor:crosshair}.chart.intraday{height:253px}.day-controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:11px;margin-top:5px}.day-controls select{width:auto;max-width:100%}.day-controls label{display:flex;align-items:center;gap:8px;font-size:14px}.subline{font-size:13px;color:var(--muted)}.comparison{background:var(--field);border:1px solid var(--line);border-radius:7px;margin-top:11px;padding:7px 10px;font-size:13px;color:#c4d1df}.replay{display:flex;align-items:center;gap:9px;margin-bottom:9px}.replay input{flex:1;min-width:45px;accent-color:var(--mint)}.replay output{font-size:14px;color:var(--mint)}.day-meta{display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:13px;color:var(--muted)}.day-meta b{color:var(--text);font-family:var(--mono)}.event-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(235px,1fr);gap:12px;margin-top:13px}.scroll{max-height:296px;overflow:auto;border:1px solid var(--line);border-radius:8px}.scroll table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}.scroll thead{position:sticky;top:0;background:#1a2836;z-index:1}.scroll th,.scroll td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}.scroll td button{padding:2px 6px;font-size:13px}.scroll tr.chosen td{background:#16332f}.scroll tr.future{opacity:.55}.inspector{border:1px solid var(--line);background:var(--field);border-radius:8px;min-width:0;padding:12px}.inspector p{font-size:14px;margin:7px 0 0;overflow-wrap:anywhere}.inspector dl{display:grid;grid-template-columns:auto 1fr;gap:3px 9px;margin:10px 0 0;font-size:13px}.inspector dt{color:var(--muted)}.inspector dd{margin:0;text-align:right;overflow-wrap:anywhere}.filters{margin-top:12px}details summary{cursor:pointer;color:#cddbee;font-size:14px}details p,details li{font-size:14px;color:var(--muted);margin-top:6px}.bridge pre{margin:10px 0 0;max-height:310px;overflow:auto;background:var(--field);border:1px solid var(--line);padding:12px;border-radius:7px;color:#d4efeb;font:13px/1.55 var(--mono)}.bridge ul{padding-left:22px}.bridge .buttons{margin-top:12px}footer{margin-top:14px;color:var(--muted);font-size:13px}.status{min-height:1.55em;margin-top:8px;color:var(--muted);font-size:13px}.status.error{color:var(--red)}[hidden]{display:none!important}
+@media(max-width:1080px){.layout{grid-template-columns:222px minmax(0,1fr);gap:12px}.page,.top{padding-inline:17px}.panel{padding:13px}.metric{padding:10px}.metrics{gap:8px}.event-grid{grid-template-columns:minmax(0,1fr)}.side{top:8px}}@media(max-width:730px){.page{padding-top:18px}.heading{align-items:start;flex-direction:column}.layout{grid-template-columns:1fr}.side{position:static}.side form{grid-template-columns:1fr 1fr;align-items:end}.side form>.pair{display:contents}.side form>button{grid-column:1/-1}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.chart{height:198px}.chart.intraday{height:218px}.top .muted{font-size:12px}.panel-head{flex-wrap:wrap}.event-grid{grid-template-columns:minmax(0,1fr)}}
+.layout{grid-template-columns:minmax(260px,292px) minmax(0,1fr)}.side{position:static}.setup-group{display:grid;gap:9px;border-bottom:1px solid var(--line);padding-bottom:12px}.setup-group h3{font-size:14px;color:#c4d5e6}.setup-group details{border:0;margin:0;padding:0}.setup-group details .pair{margin-top:8px}.field em{font-style:normal}.setup-group input[type=date]{font:12px system-ui,sans-serif;padding-inline:5px}.setup-group input[type=date]::-webkit-calendar-picker-indicator{padding:1px}.setup-group .buttons button{padding:5px 8px;font-size:13px}.setup-group .subline{line-height:1.45}.status:empty{display:none}.actions{align-items:flex-start}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.metric strong{letter-spacing:-.04em}.run-name{max-width:220px;overflow:hidden;text-overflow:ellipsis}.bridge h3{margin:14px 0 2px}.scroll th{color:#d4e2ef}dialog{color:var(--text);background:var(--panel);border:1px solid #465d75;border-radius:12px;padding:21px;width:min(730px,calc(100vw - 24px));max-height:calc(100dvh - 26px);overflow:auto}dialog::backdrop{background:#03070dd0}#builder-form{display:grid;gap:11px}#rules{display:grid;gap:12px}.rule-group{background:var(--field);border:1px solid var(--line);border-radius:9px;padding:10px;display:grid;gap:8px}.rule-group-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.rule-group-head select{width:auto}.rule-group-head label{display:flex;align-items:center;gap:8px;font-size:13px}.rule-row{display:grid;grid-template-columns:minmax(90px,1fr) 65px minmax(64px,.72fr) minmax(90px,1fr) 75px auto;gap:6px;align-items:end}.rule-row button{padding:6px 8px;height:36px}.rule-row .field{font-size:12px}.rule-row input:disabled{opacity:.45}.builder-actions{border-top:1px solid var(--line);padding-top:11px}.bridge p{overflow-wrap:anywhere}
+@media(max-width:1000px){.layout{grid-template-columns:242px minmax(0,1fr)}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:730px){.layout{grid-template-columns:1fr}.side form{display:grid;grid-template-columns:1fr;align-items:stretch}.setup-group details .pair{display:grid}.heading{gap:10px}}
+@media(max-width:570px){.rule-row{grid-template-columns:minmax(80px,1fr) 66px minmax(68px,.8fr)}.rule-row button{align-self:end}.top .muted{max-width:48%;text-align:right;overflow-wrap:anywhere}.page{padding-inline:12px}}
+</style>
+</head>
+<body>
+<header><div class="top"><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>策略研究</div><span class="muted" id="source">本地回测</span></div></header>
+<div class="page">
+  <div class="heading"><div><h1>量化回测工作台</h1><p>选行情、跑策略、比较结果，再点进每一笔交易。</p></div><div class="actions"><button id="import" type="button">导入 Python 结果</button><button id="export" type="button">导出本次配置</button><input type="file" id="file" accept=".json,application/json" hidden></div></div>
+  <div class="layout">
+    <aside class="panel side" aria-labelledby="controls-title">
+      <h2 id="controls-title">回测设置</h2>
+      <form id="settings">
+        <div class="setup-group">
+          <h3>行情</h3>
+          <label class="field">数据源 <select name="dataKey" id="data-source"><option value="daily">合成样本 · 日线</option><option value="intraday">合成样本 · 5 分钟</option></select></label>
+          <div class="buttons"><button id="upload" type="button">导入行情 CSV</button><button id="csv-template" type="button">CSV 示例</button><input id="csv-file" type="file" accept=".csv,text/csv" hidden></div>
+          <div class="pair"><label class="field">开始日期<input name="start" type="date" required></label><label class="field">结束日期<input name="end" type="date" required></label></div>
+        </div>
+        <div class="setup-group">
+          <h3>策略</h3>
+          <label class="field">选择策略<select id="strategy" name="strategy"></select></label>
+          <p class="subline" id="strategy-description"></p>
+          <div class="buttons"><button id="new-strategy" type="button">新建策略</button><button id="edit-strategy" type="button" hidden>编辑策略</button></div>
+          <div id="strategy-fields" class="pair"></div>
+        </div>
+        <div class="setup-group">
+          <h3>资金与执行</h3>
+          <div class="pair"><label class="field">初始资金 <em>美元</em><input name="capital" type="number" min="1" max="1000000000" step=".01" value="25000" required></label><label class="field" id="allocation-label">单次投入 <em>可用现金 %</em><input name="allocation" type="number" min="1" max="100" step=".1" value="100" required></label></div>
+          <details><summary>费用、滑点与退出</summary>
+            <p class="subline">1 基点 = 0.01%。费用与滑点按单边计。</p>
+            <div class="pair">
+              <label class="field">费率 <em>基点</em><input name="feeBps" type="number" min="0" max="100" step=".1" value="1" required></label>
+              <label class="field">市价滑点 <em>基点</em><input name="slipBps" type="number" min="0" max="100" step=".1" value="2" required></label>
+            </div>
+            <div class="pair" id="risk-fields">
+              <label class="field">止损 <em>% · 0 关闭</em><input name="stopLoss" type="number" min="0" max="99" step=".1" value="0" required></label>
+              <label class="field">止盈 <em>% · 0 关闭</em><input name="takeProfit" type="number" min="0" max="500" step=".1" value="0" required></label>
+            </div>
+          </details>
+        </div>
+        <button type="submit" class="primary" id="run">运行回测</button>
+      </form>
+      <div class="status" id="status" role="status"></div>
+    </aside>
+    <main class="main">
+      <section class="metrics" aria-label="回测指标" id="metrics"></section>
+      <section class="panel" aria-labelledby="overview-title">
+        <div class="panel-head"><div><h2 id="overview-title">回测表现</h2><p id="overview-description"></p></div><div class="buttons" aria-label="图表显示方式"><button type="button" id="view-pnl" aria-pressed="true">累计盈亏</button><button type="button" id="view-delta" aria-pressed="false">相对基准</button><button type="button" id="view-drawdown" aria-pressed="false">回撤</button></div></div>
+        <div class="legend" id="overview-legend"></div>
+        <canvas class="chart" id="overview" aria-label="收益或回撤曲线，可选择图表上的日期" role="img"></canvas>
+        <div class="day-controls"><label>交易日 <select id="day" aria-label="交易日"></select></label><button type="button" id="worst">查看策略最亏日</button><button type="button" id="last-fill">最近一次成交</button><span class="subline" id="selected-summary"></span></div>
+        <div id="previous-run" class="comparison" hidden></div>
+      </section>
+      <section class="panel" id="day-panel" aria-labelledby="day-title">
+        <div class="panel-head"><div><h2 id="day-title">交易复盘</h2><p id="day-label"></p></div><div class="day-meta" id="day-meta"></div></div>
+        <div class="legend"><span><i class="line blue"></i>收盘价</span><span><i class="line"></i>策略持股</span><span style="color:var(--mint)">● 买入</span><span style="color:var(--red)">● 卖出</span></div>
+        <canvas class="chart intraday" id="intraday" role="img" aria-label="行情与持仓，可选择图表上的日期或时刻"></canvas>
+        <div class="replay" id="replay-controls"><button id="play" type="button">播放</button><label for="position" class="subline">时间轴</label><input id="position" type="range" min="0" max="1" value="0" aria-label="盘中回放时间"><output id="clock" for="position" class="num"></output></div>
+        <div class="buttons filters" id="filters" aria-label="订单事件筛选"><button data-filter="all" aria-pressed="true">全部事件</button><button data-filter="fill" aria-pressed="false">成交</button><button data-filter="cancel" aria-pressed="false">撤单</button></div>
+        <div class="event-grid">
+          <div class="scroll" tabindex="0" aria-label="订单事件表"><table><thead><tr><th>时间</th><th>事件</th><th>方向</th><th>价格</th><th>股数</th></tr></thead><tbody id="events"></tbody></table></div>
+          <div class="inspector" id="inspector" aria-live="polite"></div>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="runs-title">
+        <div class="panel-head"><div><h2 id="runs-title">实验对比</h2><p>保留本次打开期间最近 10 次结果。使用相同行情、区间和资金的网页回测可以叠加曲线。</p></div><div class="buttons"><button id="download-trades" type="button">导出成交 CSV</button><button id="download-result" type="button">导出结果 JSON</button></div></div>
+        <div class="scroll" tabindex="0" aria-label="实验对比表"><table><thead><tr><th>策略</th><th>区间</th><th>净盈亏</th><th>净收益</th><th>最大回撤</th><th>已平交易</th><th>叠加</th></tr></thead><tbody id="run-list"></tbody></table></div>
+      </section>
+      <details class="panel bridge"><summary>行情格式、成交模型与 Python 接入</summary>
+        <h3>行情 CSV</h3><p>每份 CSV 对应一个标的和一种频率。表头为 <code>date,open,high,low,close</code>，可加 <code>volume</code>。分时数据使用 <code>timestamp</code>，例如 <code>2026-04-06 09:35</code>。也接受分开的 <code>date,time</code>。请先统一交易时区、复权口径和所需交易时段。页面按文件里的本地日期和时间分组。</p>
+        <h3>执行与指标</h3><p>信号在 K 线结束时判断，在下一根开盘模拟执行。止损和止盈用 K 线高低价判断，跳空时用开盘价，同一根同时触及两档时先算止损。持仓按收盘价估值。指标周期按 K 线根数计，回测起点前的数据可用于预热。</p>
+        <p>普通策略使用相同资金的买入持有作为基准。日内做 T 使用相同底仓作为基准，并按现金限制加仓。网页引擎做单标的、整股、只做多模拟。股息、借贷和期权可在 Python 中记账后导入。</p>
+        <h3>从 Python 导入</h3><p>将引擎输出存成下列结构，点顶部「导入 Python 结果」。<code>pnlA</code> 和 <code>pnlB</code> 是从起点累计的净盈亏，<code>barIndex</code> 对应当天的行情下标。可以由你的引擎模拟期权、做空和其他资产。已平交易统计读取成交事件中可选的 <code>realizedPnl</code>。</p>
+        <pre id="python-example"></pre>
+      </details>
+    </main>
+  </div>
+  <footer>金额单位为美元。内置行情为合成数据。</footer>
+</div>
+<dialog id="builder" aria-labelledby="builder-title">
+  <form id="builder-form">
+    <div class="panel-head"><div><h2 id="builder-title">新建策略</h2><p>选择指标与条件，保存后直接在回测设置中运行。</p></div><button type="button" id="close-builder">关闭</button></div>
+    <label class="field">策略名称<input id="custom-name" maxlength="48" placeholder="例如 收盘上穿 20 日均线" required></label>
+    <p class="subline">周期按 K 线根数计。条件在收盘判断，下一根开盘执行。</p>
+    <div id="rules"></div>
+    <div class="status" id="builder-status" role="status"></div>
+    <div class="buttons builder-actions"><button class="primary" id="save-strategy" type="submit">保存策略</button><button id="export-strategy" type="button">导出规则 JSON</button><button id="import-strategy" type="button">导入规则 JSON</button><input id="strategy-file" type="file" accept=".json,application/json" hidden></div>
+  </form>
+</dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const formatMoney = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD',minimumFractionDigits:2});
+const formatInt = new Intl.NumberFormat('en-US');
+const money = value => formatMoney.format(Math.abs(value) < 0.005 ? 0 : value);
+const signed = value => (value >= 0.005 ? '+' : '') + money(value);
+const tone = value => value < -0.005 ? 'down' : value > 0.005 ? 'up' : '';
+const tick = value => Math.round(value * 100) / 100;
+const delta = ({pnlA,pnlB}) => pnlB - pnlA;
+const textNode = (tag, value, className) => {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  if (className) node.className = className;
+  return node;
+};
+
+// Fixed-seed synthetic 5-minute sessions. No external data or dependencies.
+function makeMarket() {
+  let seed = 69431;
+  const noise = () => { seed = (Math.imul(1664525,seed) + 1013904223) >>> 0; return seed / 2**32 - .5; };
+  const trends = [.13,-.15,.20,.05,-.55,.35,.48,.12,-.22,.08,.20,-1.48,.36,.47,-.16,.53,.17,-.48,.22,.37];
+  const sessions = [];
+  let priorClose = 100;
+  for (const [day,trend] of trends.entries()) {
+    const date = `2026-${day === 19 ? '05-01' : `04-${String(6 + day + 2 * Math.floor(day/5)).padStart(2,'0')}`}`;
+    const opening = tick(priorClose + noise() * .37);
+    const bars = [{time:'09:30',open:opening,high:opening,low:opening,close:opening}];
+    let close = opening;
+    for (let step = 1; step <= 78; step++) {
+      const minutes = 570 + step * 5;
+      const time = `${String(Math.floor(minutes/60)).padStart(2,'0')}:${String(minutes%60).padStart(2,'0')}`;
+      const open = close;
+      const wave = Math.sin(step * .27 + day * .9) * (day === 11 ? .007 : .029);
+      const lateSlide = day === 11 && step > 62 ? -.071 : 0;
+      close = tick(open + trend/78 + wave + noise() * .092 + lateSlide);
+      const high = tick(Math.max(open,close) + .012 + Math.abs(noise()) * .038);
+      const low = tick(Math.min(open,close) - .012 - Math.abs(noise()) * .038);
+      bars.push({time,open,high,low,close});
+    }
+    priorClose = close;
+    sessions.push({date,bars});
+  }
+  return sessions;
+}
+
+function makeDailyMarket() {
+  let seed = 74621;
+  const random = () => { seed = (Math.imul(1664525,seed) + 1013904223) >>> 0; return seed / 2**32 - .5; };
+  const date = new Date('2026-01-05T00:00:00Z');
+  const days = [];
+  let prior = 100;
+  while (days.length < 210) {
+    if (date.getUTCDay() !== 0 && date.getUTCDay() !== 6) {
+      const n = days.length;
+      const drift = n < 45 ? .43 : n < 83 ? -.53 : n < 136 ? .69 : n < 173 ? -.42 : .46;
+      const open = tick(prior + random());
+      const close = tick(open + drift + Math.sin(n * .39) * .88 + random() * 1.5);
+      const high = tick(Math.max(open,close) + .4 + Math.abs(random()) * 1.5);
+      const low = tick(Math.min(open,close) - .4 - Math.abs(random()) * 1.5);
+      days.push({date:date.toISOString().slice(0,10),bars:[{time:'16:00',open,high,low,close,volume:200000+Math.round(Math.abs(random())*210000)}]});
+      prior = close;
+    }
+    date.setUTCDate(date.getUTCDate()+1);
+  }
+  return days;
+}
+const datasets = {
+  daily:{id:'daily',source:'合成样本 · 日线',timeZone:'样本时间',granularity:'daily',days:makeDailyMarket()},
+  intraday:{id:'intraday',source:'合成样本 · 5 分钟',timeZone:'样本时间',granularity:'intraday',days:makeMarket()}
+};
+
+function csvRecords(text) {
+  const records = [];
+  let field = '', row = [], quoted = false;
+  const push = () => {
+    row.push(field.trim());
+    if (row.some(value => value !== '')) records.push(row);
+    row = [];
+    field = '';
+  };
+  for (let index=0;index<text.length;index++) {
+    const char = text[index];
+    if (char === '"') {
+      if (quoted && text[index+1] === '"') { field += '"'; index++; }
+      else quoted = !quoted;
+    } else if (!quoted && char === ',') {
+      row.push(field.trim());
+      field = '';
+    } else if (!quoted && (char === '\n' || char === '\r')) {
+      push();
+      if (char === '\r' && text[index+1] === '\n') index++;
+    } else field += char;
+  }
+  if (quoted) throw new Error('CSV 中有未关闭的引号。');
+  push();
+  return records;
+}
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value+'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === value;
+}
+function parseMarketCsv(text,fileName,id) {
+  const records = csvRecords(text.replace(/^\uFEFF/,''));
+  if (records.length < 2 || records.length > 120001) throw new Error('请提供 1 到 120000 条行情。');
+  const headers = records.shift().map(field => field.toLowerCase());
+  if (new Set(headers).size !== headers.length) throw new Error('CSV 表头有重复字段。');
+  const column = Object.fromEntries(headers.map((field,index)=>[field,index]));
+  const dateColumn = column.timestamp ?? column.datetime ?? column.date;
+  if (dateColumn === undefined || ['open','high','low','close'].some(name=>column[name] === undefined)) {
+    throw new Error('需要 date 或 timestamp 列，以及 open、high、low、close 列。');
+  }
+  const datePattern = /^(\d{4}-\d{2}-\d{2})(?:[ T]((?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?))?$/;
+  let frequency = null;
+  const dateValidity = new Map();
+  const normalized = records.map((row,index) => {
+    const rowLabel = `第 ${index+2} 条 CSV 记录`;
+    if (row.length !== headers.length) throw new Error(`${rowLabel}的字段数与表头不符。`);
+    const raw = row[dateColumn]+(column.time === undefined || !row[column.time] ? '' : ' '+row[column.time]);
+    const timestamp = raw.match(datePattern);
+    if (timestamp && !dateValidity.has(timestamp[1])) dateValidity.set(timestamp[1],validDate(timestamp[1]));
+    if (!timestamp || !dateValidity.get(timestamp[1])) throw new Error(`${rowLabel}需要 YYYY-MM-DD 或 YYYY-MM-DD HH:MM[:SS] 时间戳。`);
+    const [,date,clock] = timestamp;
+    const rowFrequency = clock ? 'intraday' : 'daily';
+    if (frequency && frequency !== rowFrequency) throw new Error('请将日线和分时行情放在不同文件。');
+    frequency = rowFrequency;
+    const fields = ['open','high','low','close'];
+    const [open,high,low,close] = fields.map(name => row[column[name]] === '' ? NaN : Number(row[column[name]]));
+    if (![open,high,low,close].every(value=>Number.isFinite(value) && value > 0 && value <= 1e9) || low > Math.min(open,close) || high < Math.max(open,close)) {
+      throw new Error(`${rowLabel}的 OHLC 数值无效。`);
+    }
+    const volume = column.volume === undefined || !row[column.volume] ? undefined : Number(row[column.volume]);
+    if (volume !== undefined && (!Number.isFinite(volume) || volume < 0)) throw new Error(`${rowLabel}的 volume 无效。`);
+    const time = !clock ? '16:00' : clock.length === 8 && clock.endsWith(':00') ? clock.slice(0,5) : clock;
+    return {date,bar:{time,open,high,low,close,...(volume === undefined ? {} : {volume})}};
+  });
+  normalized.sort((a,b)=>a.date.localeCompare(b.date)||a.bar.time.localeCompare(b.bar.time));
+  const days = [];
+  for (const {date,bar} of normalized) {
+    if (days.at(-1)?.date !== date) days.push({date,bars:[]});
+    const bars = days.at(-1).bars;
+    if (bars.at(-1)?.time === bar.time) throw new Error(`行情包含重复时间 ${date} ${bar.time}。`);
+    if (bars.length >= 10000) throw new Error(`${date} 超过 10000 条行情，请降低采样频率。`);
+    bars.push(bar);
+  }
+  if (days.length > 1500) throw new Error('单文件最多支持 1500 个交易日。');
+  return {id,source:fileName.slice(0,100),granularity:frequency,timeZone:'CSV 原始时间',days};
+}
+
+const indicators = {
+  close:{name:'收盘价'},open:{name:'开盘价'},sma:{name:'简单均线 SMA',period:true},ema:{name:'指数均线 EMA',period:true},
+  rsi:{name:'RSI',period:true},priorHigh:{name:'前 N 根最高价',period:true},priorLow:{name:'前 N 根最低价',period:true},
+  macd:{name:'MACD 线'},macdSignal:{name:'MACD 信号线'},value:{name:'固定数值'}
+};
+const operations = {gt:'大于',lt:'小于',gte:'大于等于',lte:'小于等于',crossUp:'向上穿过',crossDown:'向下穿过'};
+const indicator = (type,period=20) => ({type,period});
+const constant = value => ({type:'value',value});
+const rule = (left,op,right) => ({left,op,right});
+const group = (mode,...rules) => ({mode,rules});
+const setup = (entry,exit) => ({entry:group('all',entry),exit:group('any',exit)});
+const builtIns = {
+  hold:{name:'买入持有',description:'首根开盘用可用资金买入整股，持有到区间结束。'},
+  sma:{name:'双均线交叉',description:'短均线上穿长均线时买入，下穿时卖出。',fields:[['fast','短均线',10,1,499],['slow','长均线',30,2,500]],validate:p=>p.fast < p.slow || '短均线周期必须小于长均线周期。',build:p=>setup(rule(indicator('sma',p.fast),'crossUp',indicator('sma',p.slow)),rule(indicator('sma',p.fast),'crossDown',indicator('sma',p.slow)))},
+  rsi:{name:'RSI 均值回归',description:'RSI 跌入超卖区买入，回到退出阈值时卖出。',fields:[['period','RSI 周期',14,2,500],['entry','买入阈值',32,1,98],['exit','退出阈值',55,2,99]],validate:p=>p.entry < p.exit || '买入阈值必须小于退出阈值。',build:p=>setup(rule(indicator('rsi',p.period),'lte',constant(p.entry)),rule(indicator('rsi',p.period),'gte',constant(p.exit)))},
+  breakout:{name:'通道突破',description:'收盘突破前 N 根最高价买入，跌破退出通道卖出。',fields:[['entry','突破周期',20,2,500],['exit','退出周期',10,2,500]],build:p=>setup(rule(indicator('close'),'gt',indicator('priorHigh',p.entry)),rule(indicator('close'),'lt',indicator('priorLow',p.exit)))},
+  macd:{name:'MACD 交叉',description:'MACD 线与信号线交叉触发买卖，参数为 12、26、9。',build:()=>setup(rule(indicator('macd'),'crossUp',indicator('macdSignal')),rule(indicator('macd'),'crossDown',indicator('macdSignal')))},
+  intraday:{name:'日内做 T',description:'底仓上回落买入、反弹卖出，末根收盘恢复底仓。买单最多等待三根。',fields:[['baseShares','底仓股数',100,0,10000],['orderShares','每单股数',100,1,10000],['maxShares','最高总持股',200,1,20000],['entryCents','回落买入 ¢',6,1,20000],['targetCents','反弹止盈 ¢',13,1,20000],['costCents','额外往返 ¢',0,0,1000,.5]],validate:p=>p.baseShares <= p.maxShares || '最高总持股必须大于或等于底仓股数。'}
+};
+function averageSeries(values,period,exponential=false) {
+  let sum=0, count=0, ema=null;
+  const alpha=2/(period+1);
+  return values.map((value,index) => {
+    if (!Number.isFinite(value)) { sum=0; count=0; ema=null; return null; }
+    count++;
+    if (exponential && ema !== null) { ema += alpha*(value-ema); return ema; }
+    sum += value;
+    if (count < period) return null;
+    if (exponential) { ema = sum/period; return ema; }
+    if (count > period) sum -= values[index-period];
+    return sum/period;
+  });
+}
+function relativeStrength(bars,period) {
+  let gain=0, loss=0;
+  return bars.map((bar,index) => {
+    if (index === 0) return null;
+    const move=bar.close-bars[index-1].close;
+    if (index <= period) {
+      gain += Math.max(0,move)/period;
+      loss += Math.max(0,-move)/period;
+      if (index < period) return null;
+    } else {
+      gain = (gain*(period-1)+Math.max(0,move))/period;
+      loss = (loss*(period-1)+Math.max(0,-move))/period;
+    }
+    return loss === 0 ? (gain === 0 ? 50 : 100) : 100-100/(1+gain/loss);
+  });
+}
+function rollingExtreme(bars,period,type) {
+  const isHigh=type==='priorHigh', field=isHigh?'high':'low';
+  const queue=new Int32Array(bars.length);
+  let first=0, end=0;
+  return bars.map((bar,index) => {
+    while (first < end && queue[first] < index-period) first++;
+    const previous=index >= period ? bars[queue[first]][field] : null;
+    while (first < end && (isHigh ? bars[queue[end-1]][field] <= bar[field] : bars[queue[end-1]][field] >= bar[field])) end--;
+    queue[end++]=index;
+    return previous;
+  });
+}
+function buildSignals(definition,bars) {
+  const series=new Map();
+  const closes=bars.map(bar=>bar.close);
+  const get = operand => {
+    const {type,period,value}=operand;
+    const key=type+':'+(type==='value'?value:indicators[type].period ? period : '');
+    if (series.has(key)) return series.get(key);
+    let values;
+    if (type==='close') values=closes;
+    else if (type==='open') values=bars.map(bar=>bar.open);
+    else if (type==='value') values=bars.map(()=>value);
+    else if (type==='sma' || type==='ema') values=averageSeries(closes,period,type==='ema');
+    else if (type==='rsi') values=relativeStrength(bars,period);
+    else if (type==='priorHigh' || type==='priorLow') values=rollingExtreme(bars,period,type);
+    else if (type==='macd') {
+      const fast=get(indicator('ema',12)), slow=get(indicator('ema',26));
+      values=fast.map((current,index)=>slow[index]===null?null:current-slow[index]);
+    } else values=averageSeries(get(indicator('macd')),9,true);
+    series.set(key,values);
+    return values;
+  };
+  const display = ({type,period,value}) => type==='value' ? String(value) : indicators[type].name+(indicators[type].period?' '+period:'');
+  const compile = ({mode,rules}) => {
+    const conditions=rules.map(({left,op,right})=>({left:get(left),right:get(right),op,label:`${display(left)} ${operations[op]} ${display(right)}`}));
+    return index=>{
+      const matches=[];
+      for (const {left,right,op,label} of conditions) {
+        const current=left[index], target=right[index];
+        if (!Number.isFinite(current)||!Number.isFinite(target)) continue;
+        const previous=left[index-1], previousTarget=right[index-1];
+        const validPrevious=Number.isFinite(previous)&&Number.isFinite(previousTarget);
+        const matched={
+          gt:current>target, lt:current<target, gte:current>=target, lte:current<=target,
+          crossUp:validPrevious&&previous<=previousTarget&&current>target,
+          crossDown:validPrevious&&previous>=previousTarget&&current<target
+        }[op];
+        if (matched) matches.push(`${label}（${Number(current.toFixed(4))} 对 ${Number(target.toFixed(4))}）`);
+      }
+      if (mode==='all' && matches.length!==conditions.length) return '';
+      return matches.join(' · ');
+    };
+  };
+  return {entry:compile(definition.entry),exit:compile(definition.exit)};
+}
+
+function execution(cfg) {
+  const fee=cfg.feeBps/10000, slip=cfg.slipBps/10000;
+  return {
+    market:(side,price)=>price*(1+(side==='BUY'?slip:-slip)),
+    fee:(price,shares,extra=0)=>shares*(price*fee+extra),
+    affordable:(cash,price,extra=0)=>Math.max(0,Math.floor((cash+1e-8)/(price*(1+fee)+extra)))
+  };
+}
+function makeBenchmark(price,cfg,trade,shares=null) {
+  const fill=trade.market('BUY',price);
+  const quantity=shares ?? trade.affordable(cfg.capital,fill);
+  const cost=quantity*fill+trade.fee(fill,quantity);
+  if (cost>cfg.capital+1e-8) throw new Error('初始资金不足以买入设定的底仓。');
+  return {quantity,fill,cost,pnl:price=>quantity*price-cost};
+}
+function riskExit(bar,entry,cfg) {
+  const stop=cfg.stopLoss ? entry*(1-cfg.stopLoss/100) : null;
+  const target=cfg.takeProfit ? entry*(1+cfg.takeProfit/100) : null;
+  if (stop!==null && bar.open<=stop) return {price:bar.open,reason:'开盘已低于止损价，按开盘价出场。'};
+  if (target!==null && bar.open>=target) return {price:bar.open,reason:'开盘已达到止盈价，按开盘价出场。'};
+  if (stop!==null && bar.low<=stop) return {price:stop,reason:target!==null && bar.high>=target ? '本根同时触及止损与止盈，按止损优先。' : '本根最低价触及止损。'};
+  if (target!==null && bar.high>=target) return {price:target,reason:'本根最高价触及止盈。'};
+  return null;
+}
+function simulateRules(sessions,cfg,definition,allBars,startIndex) {
+  const trade=execution(cfg);
+  const benchmark=makeBenchmark(sessions[0].bars[0].open,cfg,trade);
+  const signals=definition?buildSignals(definition,allBars):null;
+  const hold=cfg.strategyKind==='hold';
+  let position=0, cash=cfg.capital, costBasis=0, entryPrice=0, orderId=0, currentIndex=startIndex;
+  let pending=hold?{id:++orderId,side:'BUY',reason:'买入持有，在区间首根开盘建仓。'}:null;
+  const lastIndex=currentIndex+sessions.reduce((sum,day)=>sum+day.bars.length,0)-1;
+  return sessions.map(session => {
+    const events=[];
+    const bars=session.bars.map((bar,barIndex) => {
+      const index=currentIndex++;
+      const sell = (order,rawPrice,reason) => {
+        const price=trade.market('SELL',rawPrice);
+        const fee=trade.fee(price,position);
+        const proceeds=position*price-fee;
+        events.push({kind:'fill',side:'SELL',barIndex,price,quantity:position,orderId:order.id,fee,realizedPnl:proceeds-costBasis,reason:`${reason} 参考价 ${money(rawPrice)}，含滑点的模拟价格 ${money(price)}。`});
+        cash+=proceeds;
+        position=0;
+        costBasis=0;
+      };
+      if (pending?.side==='BUY') {
+        const order=pending;
+        const price=trade.market('BUY',bar.open);
+        const quantity=trade.affordable(cash*(hold?1:cfg.allocation/100),price);
+        if (quantity>0) {
+          const fee=trade.fee(price,quantity);
+          costBasis=quantity*price+fee;
+          entryPrice=price;
+          cash-=costBasis;
+          position=quantity;
+          events.push({kind:'fill',barIndex,side:'BUY',price,quantity,orderId:order.id,fee,reason:`${order.reason} 开盘参考价 ${money(bar.open)}，含滑点的模拟价格 ${money(price)}。`});
+        } else if (!hold) events.push({kind:'cancel',barIndex,side:'BUY',price,quantity:order.quantity,orderId:order.id,reason:'开盘可用现金不足以买入一整股。'});
+      } else if (pending?.side==='SELL') sell(pending,bar.open,pending.reason);
+      pending=null;
+      if (position>0 && !hold) {
+        const exit=riskExit(bar,entryPrice,cfg);
+        if (exit) sell({id:++orderId},exit.price,exit.reason);
+      }
+      if (signals && index<lastIndex) {
+        const side=position?'SELL':'BUY';
+        const reason=position?signals.exit(index):signals.entry(index);
+        const size=position||trade.affordable(cash*cfg.allocation/100,trade.market('BUY',bar.close));
+        if (reason && size>0) {
+          pending={id:++orderId,side,quantity:size,reason:`收盘信号 ${reason}。下一根 K 线开盘模拟执行。`};
+          events.push({kind:'submit',barIndex,side,price:bar.close,quantity:size,orderId:pending.id,reason:`${pending.reason} 当前价格和股数为信号时估算。`});
+        }
+      }
+      return {...bar,position,pnlA:benchmark.pnl(bar.close),pnlB:cash+position*bar.close-cfg.capital};
+    });
+    return {date:session.date,bars,events};
+  });
+}
+function simulateIntraday(sessions,cfg) {
+  const trade=execution(cfg);
+  const p=cfg.params;
+  const benchmark=makeBenchmark(sessions[0].bars[0].open,cfg,trade,p.baseShares);
+  const size=Math.min(p.orderShares,p.maxShares-p.baseShares);
+  const costPerSide=p.costCents/200;
+  const penetration=p.fillRule==='through'?.01:0;
+  let position=0, cash=cfg.capital-benchmark.cost, orderId=0, costBasis=0;
+  return sessions.map(session => {
+    const events=[];
+    let working=null;
+    const bars=session.bars.map((bar,barIndex) => {
+      const remaining=session.bars.length-barIndex-1;
+      const record=(kind,order,price,reason,other={})=>events.push({kind,side:order.side,barIndex,price,quantity:order.quantity,orderId:order.id,reason,...other});
+      const submit=(side,price,quantity)=>{
+        working={id:++orderId,side,price,quantity,index:barIndex};
+        record('submit',working,price,'在本根 K 线结束后挂单，下一根才参与模拟成交。');
+      };
+      const fill=(order,price,reason,extra=costPerSide)=>{
+        const fee=trade.fee(price,order.quantity,extra);
+        const amount=order.quantity*price;
+        let extraFields={fee};
+        if (order.side==='BUY') {cash-=amount+fee;position+=order.quantity;costBasis=amount+fee;}
+        else {cash+=amount-fee;position-=order.quantity;extraFields={fee,realizedPnl:amount-fee-costBasis};costBasis=0;}
+        record('fill',order,price,reason,extraFields);
+      };
+      if (orderId===0 && benchmark.quantity>0 && session===sessions[0] && barIndex===0) {
+        const order={id:++orderId,side:'BUY',quantity:benchmark.quantity};
+        record('fill',order,benchmark.fill,'建两组共用的底仓，按区间首根开盘模拟成交。',{fee:trade.fee(benchmark.fill,benchmark.quantity)});
+      }
+      if (remaining===0) {
+        if (working) record('cancel',working,working.price,'收盘前撤销剩余限价单。');
+        if (position) fill({id:++orderId,side:'SELL',quantity:position},trade.market('SELL',bar.close),'按最后一根收盘价计入滑点后平掉附加仓位。');
+      } else if (working) {
+        const order=working, buy=order.side==='BUY';
+        const threshold=tick(order.price+(buy?-penetration:penetration));
+        if (buy?bar.low<=threshold:bar.high>=threshold) {
+          fill(order,order.price,`本根${buy?'最低':'最高'}价 ${money(buy?bar.low:bar.high)} 达到 ${money(threshold)} 阈值，按限价 ${money(order.price)} 模拟成交。`);
+          working=null;
+          if (buy) submit('SELL',tick(order.price+p.targetCents/100),order.quantity);
+        } else if (buy && barIndex-order.index>=3) {
+          record('cancel',order,order.price,'连续三根 K 线未达到买单成交条件。');
+          working=null;
+        }
+      } else if (size>0 && remaining>1) {
+        const limit=tick(bar.close-p.entryCents/100);
+        const quantity=limit>0?Math.min(size,trade.affordable(cash,limit,costPerSide)):0;
+        if (quantity>0) submit('BUY',limit,quantity);
+      }
+      const total=benchmark.quantity+position;
+      return {...bar,position:total,pnlA:benchmark.pnl(bar.close),pnlB:cash+total*bar.close-cfg.capital};
+    });
+    return {date:session.date,bars,events};
+  });
+}
+function runBacktest(dataset,cfg,definition) {
+  const sessions=dataset.days.filter(day=>day.date>=cfg.start && day.date<=cfg.end);
+  if (!sessions.length) throw new Error('所选日期没有行情。');
+  const intraday=cfg.strategyKind==='intraday';
+  if (intraday && dataset.granularity!=='intraday') throw new Error('日内做 T 需要分时行情。');
+  if (intraday && !sessions.some(day=>day.bars.length>=3)) throw new Error('日内做 T 至少需要一天有三根 K 线。');
+  let days;
+  if (intraday) days=simulateIntraday(sessions,cfg);
+  else {
+    const startIndex=dataset.days.findIndex(day=>day===sessions[0]);
+    const warmup=dataset.days.slice(0,startIndex).reduce((sum,day)=>sum+day.bars.length,0);
+    const relevant=dataset.days.slice(0,startIndex+sessions.length).flatMap(day=>day.bars);
+    days=simulateRules(sessions,cfg,definition,relevant,warmup);
+  }
+  const compareKey=[dataset.id,days[0].date,days.at(-1).date,cfg.capital].join('|');
+  const benchmarkKey=[intraday?cfg.params.baseShares:'hold',cfg.feeBps,cfg.slipBps].join('|');
+  return {schemaVersion:1,source:dataset.source,labelA:intraday?'A · 持有相同底仓':'A · 买入持有',labelB:'B · '+cfg.name,timeZone:dataset.timeZone,granularity:dataset.granularity,capital:cfg.capital,config:{...cfg,...(definition?{rules:definition}:{})},compareKey,benchmarkKey,days};
+}
+function summarize(result) {
+  const capital=Number.isFinite(result.capital)&&result.capital>0?result.capital:null;
+  let peakA=0,peakB=0,ddA=0,ddB=0,pctA=0,pctB=0,maxPosition=0,previousPnl=0,previousDelta=0;
+  let closed=0,wins=0,lastFill=null;
+  const daily=result.days.map((day,dayIndex)=>{
+    let drawA=0,drawB=0,pctDrawA=0,pctDrawB=0;
+    for (const bar of day.bars) {
+      peakA=Math.max(peakA,bar.pnlA);
+      peakB=Math.max(peakB,bar.pnlB);
+      drawA=peakA-bar.pnlA;
+      drawB=peakB-bar.pnlB;
+      ddA=Math.max(ddA,drawA);
+      ddB=Math.max(ddB,drawB);
+      if (capital) {
+        pctDrawA=drawA/(capital+peakA)*100;
+        pctDrawB=drawB/(capital+peakB)*100;
+        pctA=Math.max(pctA,pctDrawA);
+        pctB=Math.max(pctB,pctDrawB);
+      }
+      maxPosition=Math.max(maxPosition,Math.abs(bar.position));
+    }
+    day.events.forEach((event,index)=>{
+      if (event.kind!=='fill') return;
+      lastFill={day:dayIndex,index};
+      if (Number.isFinite(event.realizedPnl)) {closed++;if(event.realizedPnl>1e-8)wins++;}
+    });
+    const last=day.bars.at(-1);
+    const dailyDelta=delta(last)-previousDelta, dailyPnl=last.pnlB-previousPnl;
+    previousDelta=delta(last);
+    previousPnl=last.pnlB;
+    return {date:day.date,pnlA:last.pnlA,pnlB:last.pnlB,dailyPnl,dailyDelta,periodDrawA:capital?pctDrawA:drawA,periodDrawB:capital?pctDrawB:drawB};
+  });
+  return {capital,daily,last:daily.at(-1),ddA,ddB,pctA,pctB,maxPosition,closed,wins,closedKnown:Boolean(result.compareKey)||closed>0,lastFill,worst:daily.reduce((best,row,index)=>row.dailyPnl<daily[best].dailyPnl?index:best,0)};
+}
+
+const palette = {grid:'#29394b',muted:'#a3b7cc',a:'#94acf4',b:'#69e6bb',flat:'#7590a6',gold:'#f0c984',red:'#ff949e',deep:'#101821'};
+function chartSurface(canvas) {
+  const {width,height} = canvas.getBoundingClientRect();
+  const ratio = Math.min(window.devicePixelRatio || 1, 3);
+  const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio);
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
+  const context = canvas.getContext('2d');
+  context.setTransform(ratio,0,0,ratio,0,0);
+  context.clearRect(0,0,width,height);
+  context.font = '12px Consolas, monospace';
+  return {context,width,height};
+}
+function chartScale(values, top, bottom, includeZero = false) {
+  let low = includeZero ? 0 : values[0];
+  let high = low;
+  for (const value of values) { low = Math.min(low,value); high = Math.max(high,value); }
+  const pad = (high - low) * .08 || Math.max(Math.abs(high)*.007,.05);
+  low -= pad;
+  high += pad;
+  return {low,high,y:value => bottom - (value-low)/(high-low)*(bottom-top)};
+}
+function axis(context, scale, left, right, label, steps = 4) {
+  context.textBaseline = 'middle';
+  context.textAlign = 'right';
+  for (let i=0;i<=steps;i++) {
+    const value = scale.low + i * (scale.high-scale.low) / steps;
+    const y = scale.y(value);
+    segment(context,left,y,right,y,palette.grid);
+    context.fillStyle = palette.muted;
+    context.fillText(label(value),left-7,y);
+  }
+}
+function segment(context,x1,y1,x2,y2,color) {
+  context.strokeStyle = color;
+  context.lineWidth = 1;
+  context.beginPath();
+  context.moveTo(x1,y1);
+  context.lineTo(x2,y2);
+  context.stroke();
+}
+function trace(context,values,x,y,color,{dashed=false,step=false}={}) {
+  context.save();
+  context.lineJoin = 'round';
+  context.strokeStyle = color;
+  context.lineWidth = dashed ? 1.6 : 2;
+  if (dashed) context.setLineDash([5,5]);
+  context.beginPath();
+  for (const [index,value] of values.entries()) {
+    if (index === 0) context.moveTo(x(index),y(value));
+    else {
+      if (step) context.lineTo(x(index),y(values[index-1]));
+      context.lineTo(x(index),y(value));
+    }
+  }
+  context.stroke();
+  context.restore();
+}
+function dot(context,x,y,color,radius=4) {
+  context.fillStyle = color;
+  context.beginPath();
+  context.arc(x,y,radius,0,2*Math.PI);
+  context.fill();
+}
+function labels(context, rows, x, y, label, maxLabels) {
+  const number = Math.min(maxLabels,rows.length);
+  for (let i=0;i<number;i++) {
+    const index = Math.round(i * (rows.length-1)/Math.max(1,number-1));
+    context.fillStyle = palette.muted;
+    context.textAlign = index === 0 ? 'left' : index === rows.length-1 ? 'right' : 'center';
+    context.textBaseline = 'middle';
+    context.fillText(label(rows[index]),x(index),y);
+  }
+}
+const chartBounds = {};
+function xAxis(id,width,count) {
+  const left = width < 450 ? 64 : 83;
+  const right = Math.max(left + 5,width-12);
+  chartBounds[id] = {left,right,count};
+  return {left,right,x:index => count === 1 ? (left+right)/2 : left + index/(count-1)*(right-left)};
+}
+function indexAt(event,id) {
+  const {left,right,count} = chartBounds[id];
+  const x = event.clientX - $(id).getBoundingClientRect().left;
+  return Math.round(Math.max(0,Math.min(1,(x-left)/(right-left)))*(count-1));
+}
+
+const state={runs:[],current:null,result:null,summary:null,reference:null,nextRun:1,view:'pnl',day:0,step:0,event:-1,filter:'all',timer:null,replayView:false,editId:null,dataCount:0};
+const eventNames={submit:'委托',fill:'成交',cancel:'撤单'};
+const sideNames={BUY:'买入',SELL:'卖出'};
+const pct=(value,digits=2)=>Number.isFinite(value)?value.toFixed(digits)+'%':'—';
+const winRate=summary=>summary.closed ? pct(summary.wins/summary.closed*100,1) : '—';
+function drawOverview() {
+  const {context,width,height}=chartSurface($('overview'));
+  const rows=state.summary.daily;
+  const {left,right,x}=xAxis('overview',width,rows.length);
+  const top=14,bottom=height-27;
+  const mode=state.view;
+  const pick=(row,side)=>mode==='drawdown'? -row[side==='A'?'periodDrawA':'periodDrawB'] : mode==='delta'?delta(row):row[side==='A'?'pnlA':'pnlB'];
+  const a=mode==='delta'?[]:rows.map(row=>pick(row,'A'));
+  const b=rows.map(row=>pick(row,'B'));
+  const reference=activeReference();
+  const previous=reference?reference.summary.daily.map(row=>pick(row,'B')):[];
+  const scale=chartScale([...a,...b,...previous],top,bottom,true);
+  const percentAxis=mode==='drawdown' && Boolean(state.summary.capital);
+  axis(context,scale,left,right,value=>percentAxis?pct(value,1):'$'+formatInt.format(Math.round(value)));
+  segment(context,left,scale.y(0),right,scale.y(0),palette.flat);
+  const selected=x(state.day);
+  context.fillStyle='#69e6bb1b';
+  const zoneWidth=rows.length>90?4:8;
+  const highlightStart=Math.max(left,selected-zoneWidth);
+  context.fillRect(highlightStart,top,Math.min(right,selected+zoneWidth)-highlightStart,bottom-top);
+  segment(context,selected,top,selected,bottom,'#478879');
+  if(a.length)trace(context,a,x,scale.y,palette.a);
+  if(previous.length)trace(context,previous,x,scale.y,palette.gold,{dashed:true});
+  trace(context,b,x,scale.y,palette.b);
+  if(a.length)dot(context,selected,scale.y(a[state.day]),palette.a);
+  dot(context,selected,scale.y(b[state.day]),palette.b,5);
+  labels(context,rows,x,height-10,row=>row.date.slice(5),width<460?4:7);
+}
+function dayTimeline() {
+  const day=state.result.days[state.day];
+  if(state.result.granularity!=='daily') return {bars:day.bars,events:day.events,focus:state.step,offset:null};
+  const offset=Math.max(0,state.day-15);
+  const daily=state.result.days.slice(offset,state.day+16);
+  const bars=daily.map(session=>({...session.bars[0],time:session.date.slice(5)}));
+  const events=daily.flatMap((session,index)=>session.events.filter(event=>event.kind==='fill' || (session===day && event===day.events[state.event])).map(event=>({...event,barIndex:index,selected:session===day && event===day.events[state.event]})));
+  return {bars,events,focus:state.day-offset,offset};
+}
+function drawDay() {
+  const day=state.result.days[state.day], timeline=dayTimeline();
+  const {context,width,height}=chartSurface($('intraday'));
+  const {bars,events,focus}=timeline;
+  const {left,right,x}=xAxis('intraday',width,bars.length);
+  const divider=Math.round(height*.66);
+  const prices=bars.map(bar=>bar.close);
+  const selectedPrice=day.events[state.event]?.price;
+  if(selectedPrice!==undefined) prices.push(selectedPrice);
+  for(const event of events) if(event.kind==='fill') prices.push(event.price);
+  const price=chartScale(prices,13,divider-9);
+  const holding=chartScale(bars.map(bar=>bar.position),divider+10,height-27);
+  axis(context,price,left,right,value=>'$'+value.toFixed(2),3);
+  axis(context,holding,left,right,value=>formatInt.format(Math.round(value))+' 股',1);
+  const visible=state.replayView?bars.slice(0,focus+1):bars;
+  if(visible.length<bars.length) {
+    context.fillStyle='#0d131b9e';
+    context.fillRect(x(focus),13,right-x(focus),height-40);
+  }
+  trace(context,visible.map(bar=>bar.close),x,price.y,palette.a);
+  trace(context,visible.map(bar=>bar.position),x,holding.y,palette.b,{step:true});
+  for(const event of events) {
+    if(event.kind!=='fill'||(state.replayView&&event.barIndex>focus))continue;
+    const selected=event.selected||day.events[state.event]===event;
+    const px=x(event.barIndex),py=price.y(event.price);
+    if(selected)dot(context,px,py,palette.deep,9);
+    dot(context,px,py,event.side==='BUY'?palette.b:palette.red,selected?6:4);
+  }
+  const now=bars[focus];
+  segment(context,x(focus),13,x(focus),height-27,'#6d8ca4');
+  if(day.events[state.event]&&day.events[state.event].kind!=='fill') dot(context,x(focus),price.y(selectedPrice),palette.gold,5);
+  dot(context,x(focus),holding.y(now.position),palette.b,4);
+  dot(context,x(focus),price.y(now.close),palette.a,3);
+  labels(context,bars,x,height-9,bar=>bar.time,width<465?4:7);
+}
+function compatible(first,second) {
+  return Boolean(first?.result.compareKey && first.result.compareKey===second?.result.compareKey &&
+    first.result.days.length===second.result.days.length && first.result.days.every((day,index)=>day.date===second.result.days[index].date));
+}
+function activeReference() {
+  const reference=state.runs.find(run=>run.id===state.reference);
+  if(!compatible(state.current,reference)) return null;
+  if(state.view==='delta'&&reference.result.benchmarkKey!==state.result.benchmarkKey) return null;
+  return reference;
+}
+function paintMetrics() {
+  const {last,ddA,ddB,pctB,capital,maxPosition,closed,closedKnown}=state.summary;
+  const cards=[
+    ['策略净盈亏',signed(last.pnlB),tone(last.pnlB),capital?'净收益 '+pct(last.pnlB/capital*100):'基准 '+signed(last.pnlA)],
+    ['相对基准',signed(delta(last)),tone(delta(last)),'策略减基准 · 基准 '+signed(last.pnlA)],
+    ['策略最大回撤',capital?pct(pctB):money(ddB),'',`策略 ${money(ddB)} · 基准 ${money(ddA)}`],
+    ['已平交易 / 胜率',`${closedKnown ? closed : '—'} / ${winRate(state.summary)}`,'','峰值持股 '+formatInt.format(maxPosition)+' 股（绝对值）']
+  ];
+  $('metrics').replaceChildren(...cards.map(([label,value,color,detail])=>{
+    const card=textNode('div','','metric');
+    card.append(textNode('span',label,'label'),textNode('strong',value,color),textNode('small',detail));
+    return card;
+  }));
+}
+function paintOverview() {
+  const descriptions={pnl:'每日收盘累计净盈亏 · 美元',delta:'策略减基准 · 累计净盈亏差',drawdown:'各日收盘相对截至当时峰值的回撤'};
+  $('overview-description').textContent=`${state.result.labelB} · ${descriptions[state.view]}`;
+  for(const mode of Object.keys(descriptions)) $('view-'+mode).setAttribute('aria-pressed',String(state.view===mode));
+  const legend=state.view==='delta'?[['','本次策略减基准']]:[['blue',state.result.labelA],['',state.result.labelB]];
+  const reference=activeReference();
+  if(reference) legend.push(['dashed',`#${reference.id} · ${reference.result.labelB.replace(/^B · /,'')}`]);
+  $('overview-legend').replaceChildren(...legend.map(([style,label])=>{
+    const item=textNode('span','');
+    item.append(textNode('i','','line '+style),document.createTextNode(label));
+    return item;
+  }));
+  $('previous-run').hidden=state.reference===null;
+  if(reference) {
+    const previous=reference.summary.last.pnlB, current=state.summary.last.pnlB;
+    $('previous-run').textContent=`#${state.current.id} ${signed(current)} · #${reference.id} ${signed(previous)} · 策略期末净盈亏相差 ${signed(current-previous)}。`;
+  } else $('previous-run').textContent='两次回测的基准不同，可切换到累计盈亏或回撤查看叠加。';
+  drawOverview();
+}
+function paintRuns() {
+  $('run-list').replaceChildren(...state.runs.map(run=>{
+    const {summary,result,id}=run;
+    const row=document.createElement('tr');
+    const active=run===state.current;
+    if(active)row.classList.add('chosen');
+    const name=textNode('td','','run-name');
+    const select=button(`#${id} ${result.labelB.replace(/^B · /,'')}`);
+    select.dataset.run=id;
+    select.setAttribute('aria-pressed',String(active));
+    select.title=result.source;
+    name.append(select);
+    const overlay=button(state.reference===id?'取消叠加':'叠加');
+    overlay.dataset.reference=id;
+    overlay.disabled=active||!compatible(state.current,run);
+    if(overlay.disabled&&!active)overlay.title='使用相同数据、日期和初始资金时可以叠加';
+    const compareCell=document.createElement('td');
+    compareCell.append(overlay);
+    const range=result.days[0].date+' 至 '+result.days.at(-1).date;
+    row.append(name,textNode('td',range,'num'),textNode('td',signed(summary.last.pnlB),'num '+tone(summary.last.pnlB)),
+      textNode('td',summary.capital?pct(summary.last.pnlB/summary.capital*100):'—','num'),textNode('td',summary.capital?pct(summary.pctB):money(summary.ddB),'num'),
+      textNode('td',summary.closedKnown?String(summary.closed):'—','num'),compareCell);
+    return row;
+  }));
+}
+function paintEvents() {
+  const day=state.result.days[state.day], daily=state.result.granularity==='daily';
+  const rows=[];
+  day.events.forEach((event,index)=>{
+    if(state.filter!=='all'&&state.filter!==event.kind)return;
+    const row=document.createElement('tr');
+    row.classList.toggle('chosen',index===state.event);
+    row.classList.toggle('future',state.replayView && event.barIndex>state.step);
+    row.dataset.bar=event.barIndex;
+    const timestamp=document.createElement('td');
+    const target=button(daily?day.date:day.bars[event.barIndex].time);
+    target.className='num';
+    target.dataset.event=index;
+    target.setAttribute('aria-label',`${target.textContent} ${sideNames[event.side]}${eventNames[event.kind]}，订单 ${event.orderId}`);
+    target.setAttribute('aria-pressed',String(index===state.event));
+    timestamp.append(target);
+    row.append(timestamp,textNode('td',eventNames[event.kind]),textNode('td',sideNames[event.side],event.side==='BUY'?'up':'down'),
+      textNode('td',money(event.price),'num'),textNode('td',formatInt.format(event.quantity),'num'));
+    rows.push(row);
+  });
+  if(!rows.length){
+    const row=document.createElement('tr');
+    const cell=textNode('td','这一天没有符合当前筛选条件的订单。','muted');
+    cell.colSpan=5;
+    row.append(cell);
+    rows.push(row);
+  }
+  const scroller=$('events').closest('.scroll'), scrollTop=scroller.scrollTop;
+  $('events').replaceChildren(...rows);
+  scroller.scrollTop=scrollTop;
+}
+function paintInspector() {
+  const day=state.result.days[state.day], current=day.bars[state.step],event=day.events[state.event];
+  const title=event?`${eventNames[event.kind]} · ${sideNames[event.side]} · 订单 ${event.orderId}`:'选中行情';
+  const message=event?event.reason:'点击订单时间，查看信号、成交和持仓变化。';
+  const facts=event?[['委托或成交价',money(event.price)],['数量',formatInt.format(event.quantity)+' 股']]:[];
+  if(event&&Number.isFinite(event.fee))facts.push(['成交费用',money(event.fee)]);
+  if(event&&Number.isFinite(event.realizedPnl))facts.push(['本次平仓净盈亏',signed(event.realizedPnl)]);
+  facts.push(['行情时间',state.result.granularity==='daily'?day.date:current.time],['收盘价',money(current.close)],['策略持股',formatInt.format(current.position)+' 股']);
+  if(Number.isFinite(current.low)&&Number.isFinite(current.high))facts.push(['本根 K 线区间',money(current.low)+' – '+money(current.high)]);
+  const list=document.createElement('dl');
+  for(const [label,value] of facts)list.append(textNode('dt',label),textNode('dd',value,'num'));
+  $('inspector').replaceChildren(textNode('h3',title),textNode('p',message),list);
+}
+function paintDay(rebuild=true) {
+  const day=state.result.days[state.day], record=state.summary.daily[state.day], daily=state.result.granularity==='daily';
+  $('day-label').textContent=daily?`${day.date} · 日线图显示所选日前后各至多 15 根 K 线`:`${day.date} · ${state.result.timeZone} · ${day.bars.length} 条行情`;
+  $('selected-summary').textContent=`当日策略净盈亏 ${signed(record.dailyPnl)}`;
+  $('selected-summary').className='subline '+tone(record.dailyPnl);
+  $('replay-controls').hidden=daily||day.bars.length<2;
+  $('position').max=day.bars.length-1;
+  $('position').value=state.step;
+  $('clock').textContent=day.bars[state.step].time;
+  const fills=day.events.filter(event=>event.kind==='fill').length;
+  $('day-meta').replaceChildren(...[['相对基准',signed(record.dailyDelta)],['成交次数',String(fills)]].map(([label,value])=>{
+    const item=textNode('span',label+' ');
+    item.append(textNode('b',value));
+    return item;
+  }));
+  if(rebuild)paintEvents();
+  else for(const row of $('events').querySelectorAll('tr[data-bar]')){
+    row.classList.remove('chosen');
+    row.querySelector('button')?.setAttribute('aria-pressed','false');
+    row.classList.toggle('future',state.replayView&&Number(row.dataset.bar)>state.step);
+  }
+  drawDay();
+  paintInspector();
+}
+function stopReplay() {
+  if(state.timer!==null)clearInterval(state.timer);
+  state.timer=null;
+  $('play').textContent='播放';
+}
+function setFilter(filter,repaint=true) {
+  state.filter=filter;
+  for(const target of $('filters').querySelectorAll('button'))target.setAttribute('aria-pressed',String(target.dataset.filter===filter));
+  if(repaint)paintEvents();
+}
+function selectDay(index,selected=null) {
+  stopReplay();
+  state.day=index;
+  state.replayView=false;
+  const day=state.result.days[index];
+  state.event=selected??day.events.findLastIndex(event=>event.kind==='fill');
+  state.step=state.event>=0?day.events[state.event].barIndex:day.bars.length-1;
+  if(state.filter!=='all'&&day.events[state.event]?.kind!==state.filter)setFilter('all',false);
+  $('day').value=String(index);
+  const scroller=$('events').closest('.scroll');
+  scroller.scrollTop=0;
+  paintDay();
+  const chosen=$('events').querySelector('.chosen');
+  if(chosen)scroller.scrollTop=Math.max(0,chosen.offsetTop-$('events').offsetTop-40);
+  drawOverview();
+}
+function showResult(result) {
+  const run={id:state.nextRun++,result,summary:summarize(result)};
+  state.runs.unshift(run);
+  state.runs.length=Math.min(10,state.runs.length);
+  activateRun(run);
+}
+function activateRun(run) {
+  const previous=state.current;
+  state.current=run;
+  state.result=run.result;
+  state.summary=run.summary;
+  state.reference=previous!==run&&compatible(run,previous)&&state.runs.includes(previous)?previous.id:null;
+  $('source').textContent=`${run.result.source} · ${run.result.days.length} 个交易日`;
+  $('day').replaceChildren(...run.result.days.map(({date},index)=>{
+    const option=textNode('option',date);option.value=index;return option;
+  }));
+  $('last-fill').disabled=!state.summary.lastFill;
+  paintMetrics();
+  const initial=state.summary.lastFill;
+  selectDay(initial?.day??state.summary.worst,initial?.index??null);
+  paintOverview();
+  paintRuns();
+}
+function announce(message,error=false) {
+  $('status').textContent=message;
+  $('status').classList.toggle('error',error);
+}
+function button(label) {
+  const element=textNode('button',label);
+  element.type='button';
+  return element;
+}
+function choice(items,selected) {
+  const element=document.createElement('select');
+  for(const [value,label] of items) {
+    const option=textNode('option',label);
+    option.value=value;
+    element.append(option);
+  }
+  element.value=selected??items[0][0];
+  return element;
+}
+function field(label,input) {
+  const element=textNode('label',label,'field');
+  element.append(input);
+  return element;
+}
+function numberInput(value,min,max,step=1) {
+  const input=document.createElement('input');
+  Object.assign(input,{type:'number',min,max,step,value,required:true});
+  return input;
+}
+
+function parseResult(source) {
+  const payload = JSON.parse(source);
+  if (payload?.schemaVersion !== 1 || !Array.isArray(payload.days) || payload.days.length < 1 || payload.days.length > 1500) {
+    throw new Error('请提供 schemaVersion 为 1、包含 1 到 1500 个交易日的结果。');
+  }
+  const allowed = (value, fallback) => typeof value === 'string' && value.trim() ? value.slice(0,120) : fallback;
+  let previousDate = '', pointCount = 0;
+  for (const [dayIndex,day] of payload.days.entries()) {
+    if (!day || typeof day.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day.date) || day.date <= previousDate) {
+      throw new Error(`第 ${dayIndex+1} 天需要唯一且依序递增的 YYYY-MM-DD 日期。`);
+    }
+    previousDate = day.date;
+    if (!Array.isArray(day.bars) || !day.bars.length || day.bars.length > 10000 || !Array.isArray(day.events) || day.events.length > 20000) {
+      throw new Error(`${day.date} 需要 1 到 10000 条 bars 和至多 20000 个 events。`);
+    }
+    pointCount += day.bars.length;
+    if (pointCount > 120000) throw new Error('请将单次导入缩小到 120000 条行情以内。');
+    let previousTime = '';
+    for (const [barIndex,bar] of day.bars.entries()) {
+      if (!bar || typeof bar.time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(bar.time) || bar.time < previousTime || ![bar.close,bar.position,bar.pnlA,bar.pnlB].every(Number.isFinite) || bar.close <= 0) {
+        throw new Error(`${day.date} 第 ${barIndex+1} 条行情需要按时间排序，且包含有效的 time、close、position、pnlA 和 pnlB。`);
+      }
+      previousTime = bar.time;
+    }
+    let previousEventIndex = 0;
+    for (const [eventIndex,event] of day.events.entries()) {
+      if (!event || !Object.hasOwn(eventNames,event.kind) || !Object.hasOwn(sideNames,event.side) || !Number.isInteger(event.barIndex) || event.barIndex < previousEventIndex || event.barIndex >= day.bars.length || !Number.isFinite(event.price) || event.price <= 0 || !Number.isFinite(event.quantity) || event.quantity <= 0 || !['number','string'].includes(typeof event.orderId) || typeof event.reason !== 'string') {
+        throw new Error(`${day.date} 第 ${eventIndex+1} 条事件格式无效，请参照页面下方的 Python 示例。`);
+      }
+      previousEventIndex = event.barIndex;
+    }
+  }
+  if (payload.granularity === 'daily' && payload.days.some(day=>day.bars.length!==1)) throw new Error('日线结果每天需提供一根 K 线。');
+  const header=allowed(payload.source,'自定义策略').replace(/^Python 结果 · /,'');
+  return {...payload,compareKey:null,benchmarkKey:null,source:`Python 结果 · ${header}`,labelA:allowed(payload.labelA,'A · 基准组'),labelB:allowed(payload.labelB,'B · 策略组'),timeZone:allowed(payload.timeZone,'数据原始时间')};
+}
+function downloadJson(filename,payload) {
+  downloadFile(filename,JSON.stringify(payload,null,2),'application/json');
+}
+$('python-example').textContent = `import json
+from pathlib import Path
+
+# 将示例数值换成你的引擎输出。可以追加多个交易日。
+result = {
+    "schemaVersion": 1, "source": "我的策略",
+    "labelA": "A · 底仓", "labelB": "B · 底仓＋做 T",
+    "timeZone": "美东时间", "capital": 25000, "config": {"target_cents": 13},
+    "days": [{
+        "date": "2026-04-06",
+        "bars": [
+            {"time": "09:30", "close": 100.00, "position": 100,
+             "pnlA": 0.0, "pnlB": 0.0},
+            {"time": "09:35", "close": 99.95, "position": 200,
+             "pnlA": -5.0, "pnlB": -5.0},
+            {"time": "16:00", "close": 100.08, "position": 100,
+             "pnlA": 8.0, "pnlB": 21.0}
+        ],
+        "events": [
+            {"kind": "submit", "side": "BUY", "barIndex": 0,
+             "price": 99.95, "quantity": 100, "orderId": 1,
+             "reason": "按策略规则挂一笔买单"},
+            {"kind": "fill", "side": "BUY", "barIndex": 1,
+             "price": 99.95, "quantity": 100, "orderId": 1,
+             "reason": "本根最低价达到成交阈值"},
+            {"kind": "fill", "side": "SELL", "barIndex": 2,
+             "price": 100.08, "quantity": 100, "orderId": 2,
+             "realizedPnl": 13.0, "reason": "尾盘恢复到底仓"}
+        ]
+    }]
+}
+Path("my-backtest.json").write_text(
+    json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+)`;
+
+const storageKey='quant-workbench-rule-strategies-v1';
+const customStrategies=new Map();
+const parameterDrafts=new Map();
+let displayedStrategy=null;
+let selectedId=null;
+function normalizeOperand(operand) {
+  if(!operand||!Object.hasOwn(indicators,operand.type))throw new Error('条件里有未知指标。');
+  const {type,value,period}=operand;
+  if(type==='value'){
+    if(!Number.isFinite(value)||Math.abs(value)>1e9)throw new Error('固定数值需在 ±10 亿以内。');
+    return {type,value};
+  }
+  if(indicators[type].period){
+    if(!Number.isInteger(period)||period<(type==='rsi'?2:1)||period>500)throw new Error('指标周期需为 1 至 500 根，RSI 至少 2 根。');
+    return {type,period};
+  }
+  return {type};
+}
+function normalizeStrategy(input) {
+  if(typeof input?.name!=='string'||!input.name.trim()||input.name.trim().length>48)throw new Error('请输入 1 至 48 个字符的策略名称。');
+  const cleanGroup=value=>{
+    if(!['all','any'].includes(value?.mode)||!Array.isArray(value.rules)||value.rules.length<1||value.rules.length>8)throw new Error('入场和出场分别需要 1 至 8 条条件。');
+    return {mode:value.mode,rules:value.rules.map(item=>{
+      if(!item||!Object.hasOwn(operations,item.op))throw new Error('条件里有未知比较方式。');
+      return rule(normalizeOperand(item.left),item.op,normalizeOperand(item.right));
+    })};
+  };
+  return {name:input.name.trim(),entry:cleanGroup(input.entry),exit:cleanGroup(input.exit)};
+}
+try{
+  const records=JSON.parse(localStorage.getItem(storageKey)??'[]');
+  if(Array.isArray(records))for(const record of records.slice(0,40)) {
+    if(typeof record?.id!=='string'||!/^custom-[\w-]+$/.test(record.id))continue;
+    try{customStrategies.set(record.id,normalizeStrategy(record));}catch{}
+  }
+}catch{}
+function saveCustomStrategies() {
+  try{
+    const records=Array.from(customStrategies,([id,value])=>({id,...value}));
+    localStorage.setItem(storageKey,JSON.stringify(records));
+    return true;
+  }catch{return false;}
+}
+function refreshStrategies(id) {
+  const select=$('strategy');
+  const builtin=document.createElement('optgroup');
+  builtin.label='内置策略';
+  for(const [value,{name}] of Object.entries(builtIns)){
+    const option=textNode('option',name);option.value=value;builtin.append(option);
+  }
+  select.replaceChildren(builtin);
+  if(customStrategies.size){
+    const custom=document.createElement('optgroup');custom.label='我的策略';
+    for(const [value,item] of customStrategies){
+      const option=textNode('option',item.name);option.value=value;custom.append(option);
+    }
+    select.append(custom);
+  }
+  select.value=id;
+  displayStrategy();
+}
+function readParameters() {
+  return Object.fromEntries(Array.from($('strategy-fields').querySelectorAll('[name]'),node=>[node.name,node instanceof HTMLSelectElement?node.value:node.valueAsNumber]));
+}
+function displayStrategy() {
+  if(displayedStrategy)parameterDrafts.set(displayedStrategy,readParameters());
+  const id=$('strategy').value;
+  const preset=builtIns[id];
+  const isT=id==='intraday', custom=customStrategies.has(id);
+  const previous=displayedStrategy;
+  displayedStrategy=id;
+  $('strategy-description').textContent=preset?.description??'按你保存的入场和出场条件交易。';
+  $('edit-strategy').hidden=!custom;
+  const riskHidden=isT||id==='hold';
+  $('risk-fields').hidden=riskHidden;
+  for(const input of $('risk-fields').querySelectorAll('input'))input.disabled=riskHidden;
+  $('allocation-label').hidden=riskHidden;
+  $('settings').elements.allocation.disabled=riskHidden;
+  const draft=parameterDrafts.get(id)??{};
+  const fields=(preset?.fields??[]).map(([name,label,value,min,max,step])=>{
+    const input=numberInput(Number.isFinite(draft[name])?draft[name]:value,min,max,step);
+    input.name=name;
+    return field(label,input);
+  });
+  if(isT){
+    const select=choice([['through','穿过 1¢'],['touch','触价成交']],draft.fillRule);
+    select.name='fillRule';
+    const label=field('限价成交模型',select);
+    label.style.gridColumn='1/-1';
+    fields.push(label);
+  }
+  $('strategy-fields').replaceChildren(...fields);
+  const data=$('data-source');
+  if(isT&&data.value==='daily'){data.value='intraday';syncDataset();}
+  if(!isT&&previous==='intraday'&&data.value==='intraday'){data.value='daily';syncDataset();}
+}
+function syncDataset() {
+  const form=$('settings'), dataset=datasets[$('data-source').value];
+  for(const [name,defaultValue] of [['start',dataset.days[0].date],['end',dataset.days.at(-1).date]]){
+    const input=form.elements[name];
+    input.min=dataset.days[0].date;input.max=dataset.days.at(-1).date;input.value=defaultValue;
+  }
+}
+function runFromForm() {
+  const form=$('settings');
+  if(!form.reportValidity())return;
+  try{
+    const strategy=$('strategy').value;
+    const preset=builtIns[strategy], custom=customStrategies.get(strategy), params=readParameters();
+    const validation=preset?.validate?.(params);
+    if(typeof validation==='string')throw new Error(validation);
+    const {elements}=form;
+    const cfg={strategy,strategyKind:custom?'custom':strategy,name:custom?.name??preset.name,
+      dataKey:elements.dataKey.value,start:elements.start.value,end:elements.end.value,
+      capital:elements.capital.valueAsNumber,allocation:elements.allocation.disabled?100:elements.allocation.valueAsNumber,
+      feeBps:elements.feeBps.valueAsNumber,slipBps:elements.slipBps.valueAsNumber,
+      stopLoss:elements.stopLoss.disabled?0:elements.stopLoss.valueAsNumber,
+      takeProfit:elements.takeProfit.disabled?0:elements.takeProfit.valueAsNumber,params};
+    if(cfg.start>cfg.end)throw new Error('开始日期必须早于或等于结束日期。');
+    const definition=custom?{entry:custom.entry,exit:custom.exit}:preset?.build?.(params);
+    showResult(runBacktest(datasets[cfg.dataKey],cfg,definition));
+    announce(`已完成 #${state.current.id} ${cfg.name}。`);
+  }catch(error){announce(error.message,true);}
+}
+function defaultRules() {
+  return setup(rule(indicator('close'),'crossUp',indicator('sma',20)),rule(indicator('close'),'crossDown',indicator('sma',20)));
+}
+function makeOperandPicker(operand,side) {
+  const types=Object.entries(indicators).map(([value,{name}])=>[value,name]);
+  const select=choice(types,operand.type), input=numberInput(20,1,500);
+  select.dataset.part=side+'-type';
+  input.dataset.part=side+'-value';
+  const pickerLabel=field(side==='left'?'左侧指标':'右侧指标',select);
+  const valueLabel=field('周期',input);
+  function update(reset=false){
+    const type=select.value,isValue=type==='value',usesPeriod=Boolean(indicators[type].period);
+    input.disabled=!isValue&&!usesPeriod;
+    input.min=isValue?-1e9:type==='rsi'?2:1;
+    input.max=isValue?1e9:500;
+    input.step=isValue?'any':1;
+    if(reset)input.value=isValue?30:20;
+    else input.value=isValue?operand.value??30:operand.period??20;
+    valueLabel.firstChild.textContent=isValue?'数值':'周期';
+    input.setAttribute('aria-label',(side==='left'?'左侧':'右侧')+(isValue?'阈值':'指标周期'));
+  }
+  select.addEventListener('change',()=>update(true));
+  update();
+  return [pickerLabel,valueLabel];
+}
+function drawRules(definition) {
+  const container=$('rules');
+  container.replaceChildren(...['entry','exit'].map(key=>{
+    const area=textNode('section','','rule-group');area.dataset.group=key;
+    const head=textNode('div','','rule-group-head');
+    const mode=choice([['all','全部满足（且）'],['any','任一满足（或）']],definition[key].mode);mode.dataset.mode='';
+    const matchLabel=textNode('label','触发条件');matchLabel.append(mode);
+    const add=button('添加条件');add.dataset.add=key;add.disabled=definition[key].rules.length>=8;
+    head.append(textNode('h3',key==='entry'?'买入条件':'卖出条件'),matchLabel,add);
+    area.append(head);
+    for(const [index,item] of definition[key].rules.entries()){
+      const row=textNode('div','','rule-row');
+      const select=choice(Object.entries(operations),item.op);select.dataset.part='op';
+      const remove=button('删除');remove.dataset.remove=key;remove.dataset.index=index;remove.disabled=definition[key].rules.length===1;
+      remove.setAttribute('aria-label',`删除${key==='entry'?'买入':'卖出'}条件 ${index+1}`);
+      row.append(...makeOperandPicker(item.left,'left'),field('比较',select),...makeOperandPicker(item.right,'right'),remove);
+      area.append(row);
+    }
+    return area;
+  }));
+}
+function readRules() {
+  const result={name:$('custom-name').value};
+  for(const box of $('rules').querySelectorAll('[data-group]')){
+    const rules=Array.from(box.querySelectorAll('.rule-row'),row=>{
+      const get=part=>row.querySelector('[data-part="'+part+'"]');
+      const operand=side=>{
+        const type=get(side+'-type').value,num=get(side+'-value').valueAsNumber;
+        return type==='value'?constant(num):indicator(type,num);
+      };
+      return rule(operand('left'),get('op').value,operand('right'));
+    });
+    result[box.dataset.group]={mode:box.querySelector('[data-mode]').value,rules};
+  }
+  return result;
+}
+function builderStatus(message) {
+  $('builder-status').textContent=message;
+  $('builder-status').classList.toggle('error',Boolean(message));
+}
+function openBuilder(id=null) {
+  const existing=customStrategies.get(id);
+  state.editId=existing?id:null;
+  $('builder-title').textContent=existing?'编辑策略':'新建策略';
+  $('custom-name').value=existing?.name??'';
+  drawRules(existing??defaultRules());
+  builderStatus('');
+  $('builder').showModal();
+  $('custom-name').focus();
+}
+function saveDraft() {
+  const cleaned=normalizeStrategy(readRules());
+  if(!state.editId&&customStrategies.size>=40)throw new Error('当前最多保存 40 个自定义策略。');
+  const id=state.editId??'custom-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
+  customStrategies.set(id,cleaned);
+  const stored=saveCustomStrategies();
+  $('builder').close();
+  refreshStrategies(id);
+  announce(stored?`已保存「${cleaned.name}」，可以运行回测。`:`已加入「${cleaned.name}」。此浏览器未保存本地设置，可在编辑器导出规则。`);
+}
+function chooseStep(index) {
+  state.step=index;
+  state.event=-1;
+  paintDay(false);
+}
+function readFile(input,maxBytes,handle,onError=message=>announce(message,true)) {
+  input.addEventListener('change',async()=>{
+    const file=input.files[0];input.value='';
+    if(!file)return;
+    try {
+      if(file.size>maxBytes)throw new Error('文件超过大小限制。');
+      handle(await file.text(),file.name);
+    }catch(error){onError(error.message);}
+  });
+}
+const csvCell=item=>{
+  let value=String(item??'');
+  if(typeof item==='string'&&/^[=+\-@\t\r]/.test(value))value="'"+value;
+  return '"'+value.replaceAll('"','""')+'"';
+};
+function saveCsv(filename,rows) {
+  downloadFile(filename,'\uFEFF'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8');
+}
+function downloadFile(filename,content,mime) {
+  const url=URL.createObjectURL(new Blob([content],{type:mime}));
+  const link=document.createElement('a');
+  link.href=url;link.download=filename;
+  document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+function exportTrades() {
+  const rows=[['date','time','side','price','quantity','order_id','fee','realized_pnl','reason']];
+  for(const day of state.result.days)for(const item of day.events){
+    if(item.kind==='fill')rows.push([day.date,day.bars[item.barIndex].time,item.side,item.price,item.quantity,item.orderId,item.fee,item.realizedPnl,item.reason]);
+  }
+  saveCsv('backtest-trades.csv',rows);
+}
+$('strategy').addEventListener('change',displayStrategy);
+$('data-source').addEventListener('change',syncDataset);
+$('settings').addEventListener('submit',event=>{event.preventDefault();runFromForm();});
+$('new-strategy').addEventListener('click',()=>openBuilder());
+$('edit-strategy').addEventListener('click',()=>openBuilder($('strategy').value));
+$('close-builder').addEventListener('click',()=>$('builder').close());
+$('rules').addEventListener('click',event=>{
+  const target=event.target.closest('button');
+  if(!target)return;
+  const key=target.dataset.add??target.dataset.remove;
+  if(!key)return;
+  const definition=readRules();
+  if(target.dataset.add)definition[key].rules.push(rule(indicator('close'),'gt',indicator('sma',20)));
+  else definition[key].rules.splice(Number(target.dataset.index),1);
+  drawRules(definition);
+});
+$('builder-form').addEventListener('submit',event=>{
+  event.preventDefault();
+  try{saveDraft();}catch(error){builderStatus(error.message);}
+});
+$('export-strategy').addEventListener('click',()=>{
+  try{downloadJson('strategy-rules.json',{strategyVersion:1,...normalizeStrategy(readRules())});builderStatus('');}
+  catch(error){builderStatus(error.message);}
+});
+$('import-strategy').addEventListener('click',()=>$('strategy-file').click());
+readFile($('strategy-file'),120000,source=>{
+  const payload=JSON.parse(source);
+  if(payload?.strategyVersion!==1)throw new Error('需要 strategyVersion 为 1 的规则 JSON。');
+  const cleaned=normalizeStrategy(payload);
+  state.editId=null;
+  $('builder-title').textContent='新建策略';
+  $('custom-name').value=cleaned.name;
+  drawRules(cleaned);
+  builderStatus('');
+},builderStatus);
+$('upload').addEventListener('click',()=>$('csv-file').click());
+readFile($('csv-file'),15*1024*1024,(source,fileName)=>{
+  const id='csv-'+(++state.dataCount);
+  const dataset=parseMarketCsv(source,fileName,id);
+  datasets[id]=dataset;
+  const item=textNode('option',fileName.slice(0,40)+(dataset.granularity==='daily'?' · 日线':' · 分时'));
+  item.value=id;$('data-source').append(item);$('data-source').value=id;
+  syncDataset();announce(`已载入 ${dataset.days.length} 个交易日。选好策略后运行回测。`);
+});
+$('csv-template').addEventListener('click',()=>saveCsv('example-daily-ohlcv.csv',[['date','open','high','low','close','volume'],...datasets.daily.days.map(({date,bars:[bar]})=>[date,bar.open,bar.high,bar.low,bar.close,bar.volume])]));
+for(const view of ['pnl','delta','drawdown'])$('view-'+view).addEventListener('click',()=>{state.view=view;paintOverview();});
+$('day').addEventListener('change',event=>selectDay(Number(event.target.value)));
+$('worst').addEventListener('click',()=>selectDay(state.summary.worst));
+$('last-fill').addEventListener('click',()=>{
+  const fill=state.summary.lastFill;
+  if(fill)selectDay(fill.day,fill.index);
+});
+$('overview').addEventListener('click',event=>selectDay(indexAt(event,'overview')));
+$('position').addEventListener('input',event=>{stopReplay();state.replayView=true;chooseStep(Number(event.target.value));});
+$('intraday').addEventListener('click',event=>{
+  stopReplay();state.replayView=false;
+  const index=indexAt(event,'intraday');
+  if(state.result.granularity==='daily')selectDay(dayTimeline().offset+index);
+  else chooseStep(index);
+});
+$('play').addEventListener('click',()=>{
+  if(state.timer!==null){stopReplay();return;}
+  const limit=state.result.days[state.day].bars.length-1;
+  if(limit<1)return;
+  state.replayView=true;
+  chooseStep(state.step===limit?0:state.step);
+  $('play').textContent='暂停';
+  state.timer=setInterval(()=>{
+    chooseStep(Math.min(state.step+1,limit));
+    if(state.step===limit)stopReplay();
+  },155);
+});
+$('filters').addEventListener('click',event=>{
+  const filter=event.target.closest('button')?.dataset.filter;
+  if(filter)setFilter(filter);
+});
+$('events').addEventListener('click',event=>{
+  const target=event.target.closest('tr')?.querySelector('button[data-event]');
+  if(!target)return;
+  stopReplay();
+  const selected=Number(target.dataset.event);
+  state.replayView=false;state.event=selected;state.step=state.result.days[state.day].events[selected].barIndex;
+  paintDay();
+  $('events').querySelector(`button[data-event="${selected}"]`)?.focus({preventScroll:true});
+});
+$('run-list').addEventListener('click',event=>{
+  const target=event.target.closest('button');
+  if(!target)return;
+  if(target.dataset.run)activateRun(state.runs.find(run=>run.id===Number(target.dataset.run)));
+  if(target.dataset.reference){
+    const id=Number(target.dataset.reference);
+    state.reference=state.reference===id?null:id;
+    paintOverview();paintRuns();
+  }
+});
+$('download-trades').addEventListener('click',exportTrades);
+$('download-result').addEventListener('click',()=>downloadJson('backtest-result.json',state.result));
+$('export').addEventListener('click',()=>downloadJson('backtest-config.json',{
+  schemaVersion:1,source:state.result.source,timeZone:state.result.timeZone,firstDay:state.result.days[0].date,lastDay:state.result.days.at(-1).date,parameters:state.result.config??{}
+}));
+$('import').addEventListener('click',()=>$('file').click());
+readFile($('file'),30*1024*1024,(source,name)=>{showResult(parseResult(source));announce(`已导入 ${name}。`);});
+new ResizeObserver(()=>{if(state.result){drawOverview();drawDay();}}).observe($('overview'));
+syncDataset();
+refreshStrategies('sma');
+runFromForm();
+</script>
+</body>
+</html>
