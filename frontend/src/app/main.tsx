@@ -1,35 +1,12 @@
-import {
-  QueryClient,
-  QueryClientProvider,
-  useQuery,
-} from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { getHealth } from "../api/health";
+import { BrowserRouter, Route, Routes } from "react-router";
+import { LoginDenied } from "../features/workbench/LoginDenied";
+import { Workbench } from "../features/workbench/Workbench";
 import "./styles.css";
 
 const queryClient = new QueryClient();
-const messages = {
-  pending: "正在连接服务",
-  success: "API 已连接",
-  error: "API 连接失败",
-};
-
-function App() {
-  const { status } = useQuery({
-    queryKey: ["health"],
-    queryFn: ({ signal }) => getHealth(signal),
-    retry: false,
-  });
-
-  return (
-    <main>
-      <h1>回测工作台</h1>
-      <p role="status">{messages[status]}</p>
-    </main>
-  );
-}
-
 const root = document.getElementById("root");
 if (!root) {
   throw new Error("Missing application root");
@@ -38,7 +15,12 @@ if (!root) {
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login-denied" element={<LoginDenied />} />
+          <Route path="*" element={<Workbench />} />
+        </Routes>
+      </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,
 );

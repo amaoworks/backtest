@@ -1,0 +1,164 @@
+export interface FillLocation {
+  day: number;
+  index: number;
+}
+
+export interface Summary {
+  netPnl: number;
+  netReturn: number;
+  benchmarkPnl: number;
+  delta: number;
+  ddA: number;
+  ddB: number;
+  pctA: number;
+  pctB: number;
+  closed: number;
+  wins: number;
+  winRate: number | null;
+  maxPosition: number;
+  totalFees: number;
+  openPosition: { quantity: number; unrealizedPnl: number };
+  realizedPnl?: number;
+  worstDay?: string;
+  lastFill?: FillLocation | null;
+}
+
+export interface OverviewDay {
+  date: string;
+  pnlA: number;
+  pnlB: number;
+  delta: number;
+  dailyPnl: number;
+  dailyDelta?: number;
+  periodDrawA: number;
+  periodDrawB: number;
+  fills: number;
+}
+
+export interface Bar {
+  time: string;
+  date?: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+  position: number;
+  pnlA?: number;
+  pnlB?: number;
+}
+
+export interface TradeEvent {
+  kind: "submit" | "fill" | "cancel";
+  side: "BUY" | "SELL";
+  barIndex: number;
+  ts: string;
+  price: number;
+  quantity: number;
+  orderId: number;
+  fee?: number;
+  realizedPnl?: number;
+  reasonCode: string;
+  reason: string;
+}
+
+export interface DayPayload {
+  date: string;
+  granularity: "daily" | "intraday";
+  focusIndex: number;
+  bars: Bar[];
+  events: TradeEvent[];
+}
+
+export interface JobView {
+  id: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "canceled" | string;
+  stage: string | null;
+  queue_position: number | null;
+  label: string | null;
+  strategy: string | null;
+  symbol: string | null;
+  period: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  capital?: number | null;
+  created_at: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  error: { code: string; message: string | null } | null;
+  summary: Summary | null;
+  compare_key: string | null;
+  benchmark_key: string | null;
+  config?: Record<string, unknown>;
+  dates?: string[];
+}
+
+export interface SummaryDocument {
+  summary: Summary;
+  source?: string;
+  labelA?: string;
+  labelB?: string;
+  granularity?: "daily" | "intraday";
+  capital?: number;
+  compareKey?: string;
+  benchmarkKey?: string;
+  meta?: {
+    jobId?: string;
+    appVersion?: string;
+    createdAt?: string;
+    engine?: { name: string; version: string };
+    data?: {
+      source: string;
+      symbol: string;
+      period: string;
+      adjustment: string;
+      snapshotHash: string;
+      marketHash: string;
+      warmupBars: number;
+    };
+    warnings?: string[];
+  };
+}
+
+export interface StrategySchema {
+  id: string;
+  name: string;
+  periods: string[];
+  description: string;
+  params: {
+    key: string;
+    label: string;
+    type: string;
+    default: number | string;
+    min?: number;
+    max?: number;
+    step?: number;
+    choices?: { value: string; label: string }[];
+  }[];
+}
+
+export interface UploadItem {
+  id: string;
+  filename: string | null;
+  symbol: string | null;
+  period: string | null;
+  rows: number | null;
+  first_date: string | null;
+  last_date: string | null;
+  adjustment: string | null;
+  created_at: string | null;
+}
+
+export interface SymbolInfo {
+  code: string;
+  name: string;
+  stock_type: string;
+  listing_date: string | null;
+}
+
+export interface CompareResponse {
+  overlay: boolean;
+  delta_overlay: boolean;
+  reason: string | null;
+  overview: OverviewDay[];
+}
