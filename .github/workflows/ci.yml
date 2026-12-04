@@ -33,6 +33,8 @@ jobs:
 
       - name: Verify backend
         working-directory: backend
+        env:
+          DATA_DIR: ${{ runner.temp }}/backtest-tests
         run: |
           uv run --locked ruff check .
           uv run --locked ruff format --check .
@@ -41,6 +43,8 @@ jobs:
           uv run --locked pytest --cov=backtest.engine --cov=backtest.results --cov-fail-under=90
 
       - name: Verify frontend and API types
+        env:
+          DATA_DIR: ${{ runner.temp }}/backtest-openapi
         run: |
           pnpm --dir frontend lint
           pnpm --dir frontend format:check
@@ -53,7 +57,7 @@ jobs:
         run: |
           docker compose -p backtest-ci -f deploy/compose.yaml up --build -d --wait --wait-timeout 60
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/api/health |
-            python3 -c 'import json, sys; assert json.load(sys.stdin) == {"status": "ok"}'
+            python3 -c 'import json, sys; body = json.load(sys.stdin); assert body["database"]["status"] == "ok"; assert "worker" in body and "opend" in body'
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/ > /dev/null
 
       - name: Show Compose logs on failure

@@ -1,0 +1,10 @@
+services:
+  api:
+    networks: [default, workbench-opend]
+  worker:
+    networks: [default, workbench-opend]
+
+networks:
+  workbench-opend:
+    external: true
+    name: ${WORKBENCH_OPEND_NETWORK:-workbench_default}

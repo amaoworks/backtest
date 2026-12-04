@@ -1,0 +1,4 @@
+issuer: https://pass.example.com
+allowed_groups: [backtest]
+users: []
+admins: []
