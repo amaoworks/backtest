@@ -12,7 +12,8 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-ins
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-editable
 RUN groupadd --gid 10001 backtest && useradd --uid 10001 --gid backtest --create-home backtest
-
-USER backtest:backtest
+COPY docker-entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
 EXPOSE 8000
-CMD ["/app/.venv/bin/uvicorn", "backtest.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["/app/.venv/bin/uvicorn", "backtest.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

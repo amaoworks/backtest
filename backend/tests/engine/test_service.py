@@ -1,13 +1,21 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 from math import fsum
+from pathlib import Path
 
 import pytest
 
 from backtest.engine.nautilus import NautilusEngine
 from backtest.engine.reference import ReferenceEngine
-from backtest.engine.service import run_backtest
+from backtest.engine.service import run_backtest, run_with_overview
 from backtest.results.builder import ResultContext
+from backtest.results.export import (
+    csv_cell,
+    read_json,
+    trades_csv,
+    write_error,
+    write_result_tree,
+)
 from backtest.strategies.schemas import (
     BuyHold,
     IntradayParameters,
@@ -87,3 +95,47 @@ def test_configured_engine_produces_export_and_reconcilable_summary(
     assert summary["openPosition"]["unrealizedPnl"] == pytest.approx(
         bars[-1]["pnlB"] - fsum(realized)
     )
+
+
+def test_export_writes_tree_and_escapes_csv_formulas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ENGINE", "reference")
+    snapshot = prototype_snapshot("daily")
+    config = RunConfig(
+        start=snapshot.bars[0].trading_date,
+        end=snapshot.bars[5].trading_date,
+        capital=25000,
+        strategy=BuyHold(),
+    )
+    result, overview = run_with_overview(snapshot, config, CONTEXT)
+    assert csv_cell("=SUM(A1)") == "'=SUM(A1)"
+    assert csv_cell("+1") == "'+1"
+    assert csv_cell("-1") == "'-1"
+    assert csv_cell("@cmd") == "'@cmd"
+    assert csv_cell(None) == ""
+    assert csv_cell("plain") == "plain"
+
+    csv_bytes = trades_csv(result)
+    assert csv_bytes.startswith(b"\xef\xbb\xbf")
+    text = csv_bytes.decode("utf-8-sig")
+    assert (
+        '"date","time","side","price","quantity","order_id","fee","realized_pnl","reason","reason_code"\r\n'
+        in text
+    )
+    assert '"HOLD_ENTRY"' in text
+
+    out_dir = tmp_path / "daily-result"
+    write_result_tree(out_dir, result, overview)
+    assert (out_dir / "summary.json").exists()
+    assert (out_dir / "overview.json").exists()
+    assert (out_dir / "days" / "all.json").exists()
+    assert (out_dir / "result.json.gz").exists()
+    assert read_json(out_dir / "summary.json") != {}
+
+    err_dir = tmp_path / "err-result"
+    write_error(err_dir, "ENGINE_ERROR", "boom")
+    assert read_json(err_dir / "error.json") == {
+        "code": "ENGINE_ERROR",
+        "message": "boom",
+    }

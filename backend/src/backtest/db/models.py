@@ -1,0 +1,157 @@
+from datetime import date, datetime
+
+from sqlalchemy import ForeignKey, Index, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backtest.db.base import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("issuer", "sub"),)
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    issuer: Mapped[str]
+    sub: Mapped[str]
+    username: Mapped[str | None]
+    email: Mapped[str | None]
+    display_name: Mapped[str | None]
+    role: Mapped[str] = mapped_column(default="user")
+    created_at: Mapped[datetime]
+    last_login_at: Mapped[datetime | None]
+
+
+class Session(Base):
+    __tablename__ = "sessions"
+
+    id_hash: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    id_token: Mapped[str | None]
+    created_at: Mapped[datetime]
+    last_seen_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    user_agent: Mapped[str | None]
+    ip: Mapped[str | None]
+
+
+class Upload(Base):
+    __tablename__ = "uploads"
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    filename: Mapped[str | None]
+    symbol: Mapped[str | None]
+    period: Mapped[str | None]
+    timezone: Mapped[str | None]
+    time_semantics: Mapped[str | None]
+    adjustment: Mapped[str | None]
+    rows: Mapped[int | None]
+    first_date: Mapped[str | None]
+    last_date: Mapped[str | None]
+    data_hash: Mapped[str | None]
+    path: Mapped[str | None]
+    created_at: Mapped[datetime]
+    deleted_at: Mapped[datetime | None]
+
+
+class CoverageSegment(Base):
+    __tablename__ = "coverage_segments"
+
+    symbol: Mapped[str] = mapped_column(primary_key=True)
+    period: Mapped[str] = mapped_column(primary_key=True)
+    adjustment: Mapped[str] = mapped_column(primary_key=True)
+    generation: Mapped[int] = mapped_column(primary_key=True)
+    start_date: Mapped[date] = mapped_column(primary_key=True)
+    end_date: Mapped[date]
+    fetched_at: Mapped[datetime]
+
+
+class SnapshotRecord(Base):
+    __tablename__ = "snapshots"
+
+    hash: Mapped[str] = mapped_column(primary_key=True)
+    source: Mapped[str]
+    symbol: Mapped[str | None]
+    period: Mapped[str | None]
+    adjustment: Mapped[str | None]
+    first_ts: Mapped[int | None]
+    last_ts: Mapped[int | None]
+    rows: Mapped[int | None]
+    path: Mapped[str]
+    created_at: Mapped[datetime]
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    __table_args__ = (
+        Index("jobs_owner_created", "owner_id", "created_at"),
+        Index("jobs_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str]
+    stage: Mapped[str | None]
+    attempt: Mapped[int] = mapped_column(default=0)
+    max_attempts: Mapped[int] = mapped_column(default=2)
+    request_json: Mapped[str] = mapped_column(Text)
+    config_json: Mapped[str] = mapped_column(Text)
+    label: Mapped[str | None]
+    strategy: Mapped[str | None]
+    symbol: Mapped[str | None]
+    period: Mapped[str | None]
+    start_date: Mapped[str | None]
+    end_date: Mapped[str | None]
+    capital: Mapped[float | None]
+    snapshot_hash: Mapped[str | None]
+    market_hash: Mapped[str | None]
+    compare_key: Mapped[str | None]
+    benchmark_key: Mapped[str | None]
+    rerun_of: Mapped[str | None] = mapped_column(ForeignKey("jobs.id"))
+    engine_name: Mapped[str | None]
+    engine_version: Mapped[str | None]
+    app_version: Mapped[str | None]
+    error_code: Mapped[str | None]
+    error_message: Mapped[str | None]
+    cancel_requested: Mapped[int] = mapped_column(default=0)
+    worker_id: Mapped[str | None]
+    heartbeat_at: Mapped[datetime | None]
+    created_at: Mapped[datetime]
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    deleted_at: Mapped[datetime | None]
+
+
+class ResultRecord(Base):
+    __tablename__ = "results"
+
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), primary_key=True)
+    summary_json: Mapped[str] = mapped_column(Text)
+    dir: Mapped[str]
+    size_bytes: Mapped[int | None]
+    created_at: Mapped[datetime]
+
+
+class Worker(Base):
+    __tablename__ = "workers"
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    started_at: Mapped[datetime]
+    heartbeat_at: Mapped[datetime]
+    version: Mapped[str | None]
+    opend_status: Mapped[str | None]
+    quota_used: Mapped[int | None]
+    quota_remaining: Mapped[int | None]
+    opend_checked_at: Mapped[datetime | None]
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[str | None]
+    action: Mapped[str]
+    target: Mapped[str | None]
+    detail_json: Mapped[str | None]
+    ip: Mapped[str | None]
+    created_at: Mapped[datetime]

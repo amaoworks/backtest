@@ -1,9 +1,40 @@
+from pathlib import Path
 from typing import Literal
 
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(extra="ignore")
+
     app_env: Literal["dev", "prod"] = "prod"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     engine: Literal["nautilus", "reference"] = "nautilus"
+    public_url: str = "http://127.0.0.1:8080"
+    data_dir: Path = Path("/data")
+    session_secret: str = "dev-session-secret-must-be-32b-min"
+    oidc_issuer: str = ""
+    oidc_client_id: str = "backtest"
+    oidc_client_secret: str = "backtest-secret"
+    allowlist_file: Path = Path("deploy/allowlist.example.yaml")
+    futu_opend_host: str = "127.0.0.1"
+    futu_opend_port: int = 11111
+    futu_rate_limit_per_30s: int = 50
+    futu_time_key_semantics: Literal["bar_start", "bar_end"] = "bar_start"
+    job_timeout_seconds: int = 600
+    max_active_jobs_per_user: int = 3
+    max_queued_jobs: int = 20
+    max_uploads_per_user: int = 20
+    max_range_5m_days: int = 366
+    max_range_1d_days: int = 7300
+    database_url: str = ""
+    app_version: str = "0.1.0"
+
+    def sqlite_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        return f"sqlite:///{self.data_dir / 'app.db'}"
+
+
+def load_settings() -> Settings:
+    return Settings()

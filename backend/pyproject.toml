@@ -8,12 +8,15 @@ dependencies = [
     "exchange-calendars==4.13.4",
     "fastapi==0.165.1",
     "futu-api==10.9.6908",
+    "httpx==0.29.0",
     "itsdangerous==2.2.0",
     "nautilus-trader==1.231.0",
     "pandas==3.1.2",
     "pyarrow==26.0.1",
     "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
+    "python-multipart>=0.0.34",
+    "pyyaml==6.0.4",
     "sqlalchemy==2.0.58",
     "uvicorn==0.55.0",
 ]
@@ -44,6 +47,7 @@ venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"
 typeCheckingMode = "standard"
+reportMissingTypeStubs = false
 strict = ["src/backtest/engine", "src/backtest/results", "src/backtest/data"]
 
 [tool.pytest.ini_options]
