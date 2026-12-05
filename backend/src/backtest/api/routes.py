@@ -10,12 +10,11 @@ from typing import Annotated, Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from backtest.auth.allowlist import load_allowlist
 from backtest.clock import (
     ABSOLUTE_SESSION,
     IDLE_SESSION,
@@ -250,30 +249,12 @@ async def auth_callback(request: Request) -> Response:
     except Exception as error:
         raise ApiError(401, "UNAUTHENTICATED", "登录失败。") from error
     info = token.get("userinfo") or {}
-    sub = str(info.get("sub") or "")
+    sub = info.get("sub")
+    if not isinstance(sub, str) or not sub.strip():
+        raise ApiError(401, "UNAUTHENTICATED", "YPASS 未返回有效的用户标识。")
     username = str(info.get("preferred_username") or "")
     name = str(info.get("name") or username or sub)
     email = info.get("email")
-    groups = info.get("groups") or []
-    if isinstance(groups, str):
-        groups = groups.split()
-    group_list = [str(item) for item in groups]
-    allow = load_allowlist(settings.allowlist_file)
-    if not allow.allows(settings.oidc_issuer, sub, group_list):
-        with session_scope(_factory(request)) as session:
-            audit(
-                session,
-                None,
-                "login_denied",
-                sub,
-                {"username": username},
-                _client_ip(request),
-            )
-        page = (
-            "<!doctype html><meta charset='utf-8'><title>无权访问</title>"
-            f"<h1>无权访问回测工作台</h1><p>sub：{sub}</p><p>用户名：{username or name}</p>"
-        )
-        return HTMLResponse(page, status_code=403)
     now = utcnow()
     user_id = new_id()
     with session_scope(_factory(request)) as session:
@@ -288,7 +269,6 @@ async def auth_callback(request: Request) -> Response:
                 username=username or None,
                 email=str(email) if email else None,
                 display_name=name,
-                role="admin" if allow.is_admin(sub) else "user",
                 created_at=now,
                 last_login_at=now,
             )
@@ -298,7 +278,6 @@ async def auth_callback(request: Request) -> Response:
             user.username = username or user.username
             user.display_name = name
             user.email = str(email) if email else user.email
-            user.role = "admin" if allow.is_admin(sub) else "user"
             user.last_login_at = now
         user_id = user.id
         raw = secrets.token_urlsafe(32)
@@ -1071,8 +1050,7 @@ def _dates(overview: object) -> list[str]:
 @router.get("/api/admin/futu", operation_id="adminFutu")
 def admin_futu(request: Request) -> dict[str, object]:
     user = principal(request)
-    allow = load_allowlist(_settings(request).allowlist_file)
-    if not allow.is_admin(user.sub):
+    if user.role != "admin" or user.issuer != _settings(request).oidc_issuer:
         raise ApiError(403, "NOT_ALLOWED", "需要管理员权限。")
     with session_scope(_factory(request)) as session:
         worker = session.scalar(

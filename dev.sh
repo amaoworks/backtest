@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 用法
-  ./dev.sh [local] [--port PORT] [--api-port PORT] [--skip-install]
+  ./dev.sh [local] [--port PORT] [--api-port PORT] [--env-file FILE] [--skip-install]
                                         启动本地调试，默认检查并安装依赖
   ./dev.sh docker [--env-file FILE]      构建镜像并启动 Docker Compose
   ./dev.sh build  [--env-file FILE]      只构建 Docker 镜像
@@ -13,6 +13,8 @@ usage() {
 
 本地端口默认 4173 / 8000，可用 BACKTEST_DEV_WEB_PORT /
 BACKTEST_DEV_API_PORT 设置。命令行参数优先，也支持 --port=4180。
+本地默认读取根目录 .env，可用 --env-file 指定其他文件。
+设置 OIDC_ISSUER 时连接真实 YPASS，留空时使用模拟登录。
 Docker 默认读取根目录 .env，也可以用 --env-file 指定其他文件。
 Docker 工作台默认使用 8080，可在 .env 中修改 WEB_PORT 和 PUBLIC_URL。
 EOF
@@ -47,7 +49,7 @@ stop_local() {
 
 mode=${1:-local}
 case "$mode" in
-  --port|--port=*|--api-port|--api-port=*|--skip-install) mode=local ;;
+  --port|--port=*|--api-port|--api-port=*|--env-file|--env-file=*|--skip-install) mode=local ;;
   *) if (( $# )); then shift; fi ;;
 esac
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -58,6 +60,7 @@ case "$mode" in
     ;;
   local)
     install=true
+    env_file=
     web_port=${BACKTEST_DEV_WEB_PORT:-4173}
     api_port=${BACKTEST_DEV_API_PORT:-8000}
     while (( $# )); do
@@ -66,21 +69,24 @@ case "$mode" in
           install=false
           shift
           ;;
-        --port|--port=*|--api-port|--api-port=*)
+        --port|--port=*|--api-port|--api-port=*|--env-file|--env-file=*)
           option=${1%%=*}
           if [[ $1 == *=* ]]; then
             value=${1#*=}
             shift
           else
             value=${2:-}
-            [[ -n "$value" ]] || fail "$option 需要端口号。"
+            [[ -n "$value" ]] || fail "$option 需要参数值。"
             shift 2
           fi
-          if [[ $option == --port ]]; then
-            web_port=$value
-          else
-            api_port=$value
-          fi
+          case "$option" in
+            --port) web_port=$value ;;
+            --api-port) api_port=$value ;;
+            --env-file)
+              [[ -n "$value" ]] || fail "--env-file 需要文件路径。"
+              env_file=$value
+              ;;
+          esac
           ;;
         -h|--help)
           usage
@@ -94,6 +100,16 @@ case "$mode" in
     web_port=$(parse_port --port "$web_port")
     api_port=$(parse_port --api-port "$api_port")
     [[ $web_port != "$api_port" ]] || fail "工作台和 API 需要使用不同的端口。"
+    if [[ -n "$env_file" ]]; then
+      [[ $env_file = /* ]] || env_file="$PWD/$env_file"
+    elif [[ -f "$root/.env" ]]; then
+      env_file="$root/.env"
+    fi
+    env_args=()
+    if [[ -n "$env_file" ]]; then
+      [[ -f "$env_file" && -r "$env_file" ]] || fail "无法读取 $env_file"
+      env_args=(--env-file "$env_file")
+    fi
     require_command uv
     require_command pnpm
     cd -- "$root"
@@ -105,6 +121,17 @@ case "$mode" in
       fi
     fi
 
+    backend=(uv run --no-sync --project backend)
+    export BACKTEST_DEV_WEB_PORT="$web_port" BACKTEST_DEV_API_PORT="$api_port"
+    public_url=$("${backend[@]}" "${env_args[@]}" python scripts/start-dev-api.py --public-url)
+    if [[ -n "$public_url" ]]; then
+      api_command=("${backend[@]}" "${env_args[@]}" python scripts/start-dev-api.py)
+      printf '使用 YPASS 登录，回调地址 %s/api/auth/callback\n' "$public_url"
+    else
+      api_command=("${backend[@]}" --no-env-file python backend/tests/e2e_stack.py)
+      printf '使用模拟 YPASS 登录。\n'
+    fi
+
     # Give each server its own process group so shutdown also reaches its children.
     set -m
     api_pid=
@@ -112,10 +139,9 @@ case "$mode" in
     trap stop_local EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    BACKTEST_DEV_WEB_PORT="$web_port" BACKTEST_DEV_API_PORT="$api_port" \
-      uv run --no-sync --project backend python backend/tests/e2e_stack.py &
+    PUBLIC_URL="$public_url" "${api_command[@]}" &
     api_pid=$!
-    BACKTEST_DEV_API_PORT="$api_port" \
+    BACKTEST_DEV_PUBLIC_URL="$public_url" \
       pnpm --dir frontend dev --host 127.0.0.1 --port "$web_port" --strictPort &
     web_pid=$!
     printf '正在启动工作台 http://127.0.0.1:%s 和 API http://127.0.0.1:%s，按 Ctrl+C 停止。\n' \

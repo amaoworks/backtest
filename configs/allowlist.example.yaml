@@ -1,7 +1,0 @@
-# 复制为 allowlist.local.yaml，并将 issuer 设为与 OIDC_ISSUER 相同。
-issuer: https://pass.example.com
-# 任一允许的组或 users 中的 sub 匹配即可登录。
-allowed_groups: [backtest]
-users: []
-# 管理员仍需满足登录条件。users 和 admins 均填写形如 {sub: 用户ID} 的条目。
-admins: []

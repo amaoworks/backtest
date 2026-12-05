@@ -17,7 +17,6 @@ class Settings(BaseSettings):
     oidc_issuer: str = ""
     oidc_client_id: str = "backtest"
     oidc_client_secret: str = Field(default="", repr=False)
-    allowlist_file: Path = Path("configs/allowlist.example.yaml")
     futu_opend_host: str = "127.0.0.1"
     futu_opend_port: int = 11111
     futu_rate_limit_per_30s: int = 50

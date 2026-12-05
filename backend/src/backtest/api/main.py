@@ -3,7 +3,6 @@ import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
-import yaml
 from authlib.integrations.starlette_client import OAuth
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -13,7 +12,6 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from backtest.api.errors import ApiError, error_response
 from backtest.api.routes import health_payload, router
-from backtest.auth.allowlist import load_allowlist
 from backtest.config import Settings
 from backtest.data.futu_client import FutuQuoteClient, HistoryClient
 from backtest.db.migrate import upgrade_database
@@ -43,12 +41,6 @@ def _oauth(settings: Settings) -> OAuth:
         raise RuntimeError("OIDC 启用时 SESSION_SECRET 至少需要 32 字节。")
     if not settings.oidc_client_id.strip() or not settings.oidc_client_secret.strip():
         raise RuntimeError("OIDC 启用时必须设置 OIDC_CLIENT_ID 和 OIDC_CLIENT_SECRET。")
-    try:
-        allowlist = load_allowlist(settings.allowlist_file)
-    except (OSError, ValueError, yaml.YAMLError):
-        raise RuntimeError("ALLOWLIST_FILE 必须指向可读取的准入名单 YAML。") from None
-    if allowlist.issuer != settings.oidc_issuer:
-        raise RuntimeError("准入名单的 issuer 必须与 OIDC_ISSUER 一致。")
 
     oauth.register(
         name="ypass",
@@ -56,7 +48,7 @@ def _oauth(settings: Settings) -> OAuth:
         client_id=settings.oidc_client_id,
         client_secret=settings.oidc_client_secret,
         client_kwargs={
-            "scope": "openid profile email groups",
+            "scope": "openid profile email",
             "token_endpoint_auth_method": "client_secret_post",
             "code_challenge_method": "S256",
         },

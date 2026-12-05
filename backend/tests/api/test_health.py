@@ -55,7 +55,6 @@ async def test_development_exposes_openapi(tmp_path: Path) -> None:
     [
         ("", "", "SESSION_SECRET"),
         ("x" * 32, "", "OIDC_CLIENT_SECRET"),
-        ("x" * 32, "test-only", "ALLOWLIST_FILE"),
     ],
 )
 def test_oidc_requires_configuration_before_creating_data(
@@ -67,7 +66,6 @@ def test_oidc_requires_configuration_before_creating_data(
         oidc_client_id="backtest",
         oidc_client_secret=client_secret,
         session_secret=session_secret,
-        allowlist_file=tmp_path / "missing.yaml",
     )
     with pytest.raises(RuntimeError, match=missing):
         create_app(settings)

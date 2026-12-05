@@ -3,6 +3,7 @@ import { defineConfig } from "vitest/config";
 
 const apiPort = process.env.BACKTEST_DEV_API_PORT ?? "8000";
 const apiProxy = { "/api": `http://127.0.0.1:${apiPort}` };
+const publicUrl = process.env.BACKTEST_DEV_PUBLIC_URL;
 
 export default defineConfig({
   plugins: [react()],
@@ -10,6 +11,7 @@ export default defineConfig({
     include: ["tests/unit/**/*.test.ts"],
   },
   server: {
+    allowedHosts: publicUrl ? [new URL(publicUrl).hostname] : [],
     proxy: apiProxy,
   },
   preview: {

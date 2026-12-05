@@ -83,7 +83,6 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "python-multipart" },
-    { name = "pyyaml" },
     { name = "sqlalchemy" },
     { name = "uvicorn" },
 ]
@@ -113,7 +112,6 @@ requires-dist = [
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pydantic-settings", specifier = "==2.16.4" },
     { name = "python-multipart", specifier = ">=0.0.34" },
-    { name = "pyyaml", specifier = "==6.0.4" },
     { name = "sqlalchemy", specifier = "==2.0.58" },
     { name = "uvicorn", specifier = "==0.55.0" },
 ]

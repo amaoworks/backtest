@@ -9,7 +9,6 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import uvicorn
-import yaml
 
 from backtest.config import Settings
 from backtest.jobs.worker import serve
@@ -28,18 +27,6 @@ def main(data: Path) -> None:
 
     provider = OidcProvider()
     issuer = provider.start()
-    allow = data / "allowlist.yaml"
-    allow.write_text(
-        yaml.safe_dump(
-            {
-                "issuer": issuer,
-                "allowed_groups": ["backtest"],
-                "users": [],
-                "admins": [],
-            }
-        ),
-        encoding="utf-8",
-    )
     settings = Settings(
         app_env="dev",
         data_dir=data / "store",
@@ -49,7 +36,6 @@ def main(data: Path) -> None:
         oidc_issuer=issuer,
         oidc_client_id="backtest",
         oidc_client_secret="backtest-secret",
-        allowlist_file=allow,
         engine="reference",
     )
     quote = RecordingQuote()

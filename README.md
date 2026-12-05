@@ -14,7 +14,13 @@
 ./dev.sh --skip-install --port 4180 --api-port 8001
 ```
 
-默认在 `127.0.0.1:4173` 启动工作台、在 `127.0.0.1:8000` 启动 API，同时启动 worker 和模拟 YPASS。打开工作台，用模拟身份登录后导入示例 CSV 即可回测。按 Ctrl+C 停止，调试数据随进程退出清理。 [示例 CSV](frontend/public/sample-daily.csv)
+默认在 `127.0.0.1:4173` 启动工作台、在 `127.0.0.1:8000` 启动 API，同时启动 worker。没有配置 `OIDC_ISSUER` 时，使用模拟 YPASS，调试数据会在 Ctrl+C 停止后清理。登录后可导入示例 CSV 回测。 [示例 CSV](frontend/public/sample-daily.csv)
+
+### 用真实 YPASS 调试
+
+在根目录 `.env` 填好 `OIDC_ISSUER`、客户端配置和会话密钥，再运行 `./dev.sh`。通过该客户端完成 YPASS 登录的账号即可使用工作台。也可以用 `./dev.sh --env-file .env.local` 指定其他配置文件。真实登录模式默认将数据保存在 `./data.local`，可用 `DATA_DIR` 指定路径。
+
+通过 Nginx 访问时，将上游指向 `127.0.0.1:4173` 并传递访问域名的 `Host`。将 `PUBLIC_URL` 设为浏览器使用的 HTTPS 地址，例如 `https://bt.vm2.de5.net`。Vite 会放行该域名，YPASS 客户端回调填写 `https://bt.vm2.de5.net/api/auth/callback`。
 
 ### 开发检查
 
@@ -36,15 +42,14 @@ pnpm --dir frontend test:e2e
 ```sh
 cp -n .env.example .env
 chmod 600 .env
-cp -n configs/allowlist.example.yaml configs/allowlist.local.yaml
 ```
 
 - 配置优先级为内置默认值 → 配置文件 → 进程环境变量 → 对应的命令行参数。Compose 默认读取根目录 `.env`，可使用 `docker compose --env-file .env.local` 或 `./dev.sh docker --env-file=.env.local` 加载其他文件。
-- 启用 YPASS 时，在 `.env` 填写 `OIDC_ISSUER`、注册的 `OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET` 和至少 32 字节的随机 `SESSION_SECRET`（可用 `openssl rand -hex 32` 生成）。将 `ALLOWLIST_FILE` 指向 `./configs/allowlist.local.yaml`，并在 YAML 中填写同一个 issuer 和允许访问的组或用户。启用登录后，API 会在启动时检查这些值。留空 `OIDC_ISSUER` 可启动服务供健康检查。
-- `PUBLIC_URL` 使用浏览器实际访问的站点地址。更改本机端口时一并更新 `WEB_PORT` 和 `PUBLIC_URL`。在 YPASS 注册 `PUBLIC_URL` 加 `/api/auth/callback` 作为回调地址。
-- 从旧部署升级时，将已有的 `deploy/.env` 移到根目录，并更新准入名单路径。默认 Compose 项目名仍为 `deploy`，可继续使用原有数据卷。若旧部署指定了项目名，请沿用同一个 `-p` 或 `COMPOSE_PROJECT_NAME`。已有备份任务需将脚本路径更新为 `scripts/backup-data.sh`。
+- 启用 YPASS 时，在 `.env` 填写 `OIDC_ISSUER`、注册的 `OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET` 和至少 32 字节的随机 `SESSION_SECRET`（可用 `openssl rand -hex 32` 生成）。API 启动时检查登录配置。部署时留空 `OIDC_ISSUER` 可启动服务供健康检查。
+- `PUBLIC_URL` 使用浏览器实际访问的站点地址。Compose 通过 `WEB_PORT` 设置监听端口，本地调试用 `./dev.sh --port`。访问地址变更后，同步更新 `PUBLIC_URL` 以及 YPASS 登记的回调地址（`PUBLIC_URL` 加 `/api/auth/callback`）。
+- 从旧部署升级时，将已有的 `deploy/.env` 移到根目录。默认 Compose 项目名仍为 `deploy`，可继续使用原有数据卷。若旧部署指定了项目名，请沿用同一个 `-p` 或 `COMPOSE_PROJECT_NAME`。已有备份任务需将脚本路径更新为 `scripts/backup-data.sh`。
 
-[环境变量示例](.env.example) · [准入名单示例](configs/allowlist.example.yaml)
+[环境变量示例](.env.example)
 
 ## 部署方式
 

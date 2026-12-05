@@ -32,7 +32,7 @@
 
 ### 1.1 目标
 
-在单台主机上独立部署一个网页回测工作台，供 1–5 位经 YPASS 认证并在准入名单内的用户使用。用户选择富途历史行情（或上传 CSV）和内置策略，提交回测任务，查看策略相对基准的表现，并从收益曲线下钻到具体交易日、K 线和订单事件。交互沿用原型 [backtest-workbench.html](./docs/prototype/backtest-workbench.html) 的「回测设置 → 回测表现 → 交易复盘 → 实验对比」流程。
+在单台主机上独立部署一个网页回测工作台，供 1–5 位经 YPASS 认证的用户使用。用户选择富途历史行情（或上传 CSV）和内置策略，提交回测任务，查看策略相对基准的表现，并从收益曲线下钻到具体交易日、K 线和订单事件。交互沿用原型 [backtest-workbench.html](./docs/prototype/backtest-workbench.html) 的「回测设置 → 回测表现 → 交易复盘 → 实验对比」流程。
 
 ### 1.2 MVP 范围
 
@@ -53,7 +53,7 @@
 - 参数扫描、多标的组合、盘前盘后/夜盘、期权/期货/外汇、做空。
 - 年化收益、夏普、索提诺等风险调整指标。
 - 实盘或模拟盘下单。
-- 管理后台页面（准入名单用配置文件维护）。
+- 管理后台页面。
 - 多机部署、水平扩展。
 
 ---
@@ -123,7 +123,6 @@ backtest/
 ├── .env.example, Dockerfile, docker-compose.yml, dev.sh
 ├── MVP-PLAN.md
 ├── SPEC.md
-├── configs/allowlist.example.yaml
 ├── docs/
 │   ├── restore-data.md
 │   ├── prototype/backtest-workbench.html   # 原型（唯一权威副本）
@@ -135,7 +134,7 @@ backtest/
 │   ├── src/backtest/
 │   │   ├── config.py                # pydantic-settings，读取环境变量
 │   │   ├── api/                     # FastAPI app、路由、依赖、Pydantic 模型
-│   │   ├── auth/                    # OIDC、会话、准入名单
+│   │   ├── auth/                    # OIDC 与会话
 │   │   ├── data/                    # futu_client、cache、calendar、csv_import、snapshot、validate
 │   │   ├── engine/
 │   │   │   ├── base.py              # Engine 接口、RawResult/Event/BarState 数据类
@@ -595,7 +594,7 @@ results(
 workers(id TEXT PRIMARY KEY, started_at, heartbeat_at, version)
 
 audit_log(id INTEGER PRIMARY KEY, user_id, action, target, detail_json, ip, created_at)
--- action: login|logout|login_denied|job_submit|job_cancel|job_delete|export|upload|upload_delete
+-- action: login|logout|job_submit|job_cancel|job_delete|export|upload|upload_delete
 ```
 
 ### 9.3 任务状态机
@@ -765,7 +764,7 @@ stateDiagram-v2
 | --- | --- | --- |
 | 400 | `BAD_REQUEST` | 请求格式错误 |
 | 401 | `UNAUTHENTICATED` | 未登录或会话过期 |
-| 403 | `NOT_ALLOWED` | 已认证但不在准入名单 |
+| 403 | `NOT_ALLOWED` | 缺少管理员权限 |
 | 403 | `CSRF_REJECTED` | 缺少请求头或 Origin 不符 |
 | 404 | `NOT_FOUND` | 不存在或不属于本人 |
 | 409 | `JOB_NOT_FINISHED` | 结果未就绪时请求结果/导出 |
@@ -825,30 +824,18 @@ stateDiagram-v2
       name="ypass",
       server_metadata_url=f"{OIDC_ISSUER}/.well-known/openid-configuration",
       client_id=OIDC_CLIENT_ID, client_secret=OIDC_CLIENT_SECRET,
-      client_kwargs={"scope": "openid profile email groups",
+      client_kwargs={"scope": "openid profile email",
                      "token_endpoint_auth_method": "client_secret_post",
                      "code_challenge_method": "S256"},
   )
   ```
 - 授权请求携带 `state`、`nonce` 与 PKCE；OIDC 临时状态存放在 Starlette `SessionMiddleware` 的签名 Cookie `bt_oidc` 中（`max_age=600`，仅用于登录往返）。
-- 回调：校验 ID Token（`iss`、`aud`、`exp`、`nonce`、签名），取 `sub`、`preferred_username`、`name`、`email`、`groups`。不申请 `offline_access`，不保存 access token。
+- 回调：校验 ID Token（`iss`、`aud`、`exp`、`nonce`、签名），取 `sub`、`preferred_username`、`name`、`email`。不申请 `offline_access`，不保存 access token。
 
-### 12.2 准入名单
+### 12.2 用户与角色
 
-配置文件 `ALLOWLIST_FILE`（YAML，挂载只读），每次登录时读取：
-
-```yaml
-issuer: https://pass.example.com
-allowed_groups: [backtest]          # 满足任一组即可进入（可为空）
-users:                              # 按 sub 显式授权（可为空）
-  - sub: 2f1c…-uuid
-    note: alice
-admins:                             # 可访问 /api/admin/*
-  - sub: 2f1c…-uuid
-```
-
-- 用户以 `(issuer, sub)` 唯一绑定；`issuer` 不匹配直接拒绝。
-- 不在名单内：返回 403 页面，显示其 `sub` 和用户名，方便管理员添加；记 `audit_log(login_denied)`。
+- 通过配置的 YPASS 客户端认证即可使用工作台。用户以 `(issuer, sub)` 唯一绑定。
+- 新账号角色为 `user`，管理员接口按账号已有的 `admin` 角色授权。
 
 ### 12.3 会话
 
@@ -877,7 +864,6 @@ admins:                             # 可访问 /api/admin/*
 | --- | --- |
 | `/` | 工作台；无选中结果时显示最近一次成功结果 |
 | `/?run={jobId}&day={date}&event={orderId}` | 深链接到某结果、某日、某事件（仅本人可打开） |
-| `/login-denied` | 未授权提示页（显示 sub） |
 
 全局：顶栏显示用户名与"退出"；所有时间注明"美东时间"。
 
@@ -974,7 +960,6 @@ admins:                             # 可访问 /api/admin/*
 | `DATA_DIR` | 数据根目录 | `/data` |
 | `SESSION_SECRET` | 签名 `bt_oidc` Cookie，≥ 32 字节随机 | — |
 | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | YPASS 凭据 | — |
-| `ALLOWLIST_FILE` | 准入名单 | `/config/allowlist.yaml` |
 | `FUTU_OPEND_HOST` / `FUTU_OPEND_PORT` | OpenD 地址 | `opend` / `11111` |
 | `FUTU_RATE_LIMIT_PER_30S` | 历史 K 线限频 | `50` |
 | `JOB_TIMEOUT_SECONDS` | 任务超时 | `600` |
@@ -1120,7 +1105,7 @@ admins:                             # 可访问 /api/admin/*
 ### 第 3 步 · 登录、任务与历史（5 天）
 
 **任务**
-- [ ] YPASS 客户端注册（测试回调）（`auth/` 登录/回调/会话/登出/准入名单已实现并通过模拟 OIDC 测试；真实 YPAGE 客户端注册待部署配置）。
+- [ ] YPASS 客户端注册（测试回调）（`auth/` 登录/回调/会话/登出已实现并通过模拟 OIDC 测试；真实 YPAGE 客户端注册待部署配置）。
 - [x] Alembic 迁移与 §9.2 全部表。
 - [x] `jobs/`：提交校验、领取、子进程执行、心跳、超时、取消、中断恢复、限额、复跑、软删除与定期清理。
 - [x] §11.2 全部端点；OpenAPI → TS 类型生成。
@@ -1137,7 +1122,7 @@ admins:                             # 可访问 /api/admin/*
 ### 第 4 步 · 网页与复盘（8 天）
 
 **任务**
-- [x] 应用框架、路由与深链接（`/?run=&day=&event=`、`/login-denied`）、登录态、顶栏、错误处理、API 客户端。
+- [x] 应用框架、路由与深链接（`/?run=&day=&event=`）、登录态、顶栏、错误处理、API 客户端。
 - [x] 回测设置（§13.2）与 CSV 上传管理；任务状态与附录 C 失败引导（§13.3）。
 - [x] 指标卡与元信息/warnings 条、概览图与三视图叠加（§13.4–13.5）。
 - [x] 交易复盘：K 线、标记、持仓阶梯线 pane、事件筛选表、详情、倍速回放（§13.6）。
@@ -1154,7 +1139,7 @@ admins:                             # 可访问 /api/admin/*
 ### 第 5 步 · 部署与试用（3 天）
 
 **任务**
-- [ ] 正式域名 HTTPS、YPASS 正式回调与登出地址、准入名单（本机 Compose 与 `allowlist.example.yaml` 骨架已就绪）。
+- [ ] 正式域名 HTTPS、YPASS 正式回调与登出地址。
 - [ ] OpenD 接入（复用或独立）、持久化卷、备份 cron、恢复演练（`compose.workbench-opend.yaml`、`backup.sh`、`restore.md` 已就绪，待宿主机部署与演练）。
 - [ ] 真实用户试用，收集问题清单。
 
@@ -1190,7 +1175,7 @@ admins:                             # 可访问 /api/admin/*
 | Q2 | 富途行情是否允许 1–5 人共用 | 账号持有人 | 第 2 步结束 | 待书面确认 |
 | Q3 | 复用 WorkBench 的 OpenD，还是独立部署 | 运维 | 第 3 步前 | 两种方式均已提供 Compose 配置（`compose.workbench-opend.yaml` 与 `opend` profile），待部署时定案 |
 | Q4 | 正式域名与证书方式（Caddy 自动签发 / 已有反代） | 运维 | 第 5 步前 | 待生产环境确定 |
-| Q5 | 准入方式：YPASS 组 `backtest`，还是逐个 `sub` | 产品 | 第 3 步前 | 代码同时支持组与 `sub`（`allowlist.yaml`），待生产名单定案 |
+| Q5 | 登录条件 | 产品 | 第 3 步前 | 通过配置的 YPASS 客户端认证即可使用工作台 |
 | Q6 | 默认复权口径 `qfq` 是否接受 | 产品 | 第 2 步前 | 已按 `qfq` 为默认实现（可选 `none`），待产品终审确认 |
 | Q7 | 引擎决策门结论（ADR 0001） | 开发 | 第 1 步结束 | 已定案：采用 NautilusTrader 1.231.0 为默认引擎（`ENGINE=nautilus`），保留参考引擎对照（见 [ADR 0001](./docs/adr/0001-engine-choice.md)） |
 

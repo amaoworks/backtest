@@ -10,7 +10,6 @@ from pathlib import Path
 import httpx
 import pytest
 import uvicorn
-import yaml
 from fastapi import FastAPI
 
 from backtest.api.main import create_app
@@ -123,18 +122,6 @@ def provider() -> Iterator[OidcProvider]:
 @pytest.fixture
 def stack(tmp_path: Path, provider: OidcProvider, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("ENGINE", "reference")
-    allow = tmp_path / "allowlist.yaml"
-    allow.write_text(
-        yaml.safe_dump(
-            {
-                "issuer": provider.issuer,
-                "allowed_groups": ["backtest"],
-                "users": [{"sub": "admin-user", "note": "admin"}],
-                "admins": [{"sub": "admin-user"}],
-            }
-        ),
-        encoding="utf-8",
-    )
     port = _free_port()
     cert, key = _tls(tmp_path)
     base = f"https://127.0.0.1:{port}"
@@ -148,7 +135,6 @@ def stack(tmp_path: Path, provider: OidcProvider, monkeypatch: pytest.MonkeyPatc
         oidc_issuer=provider.issuer,
         oidc_client_id="backtest",
         oidc_client_secret="backtest-secret",
-        allowlist_file=allow,
         engine="reference",
     )
     app = create_app(settings, quote_client=quote)
@@ -213,9 +199,7 @@ def _days() -> list[date]:
     return list(sessions_between(date(2024, 1, 2), date(2024, 1, 12)))[:4]
 
 
-def test_login_cookie_and_denied_user(
-    stack: dict[str, object], provider: OidcProvider
-) -> None:
+def test_login_cookie_and_user_without_groups(stack: dict[str, object]) -> None:
     client = _login(stack)
     response = stack["last_login"]
     assert isinstance(response, httpx.Response)
@@ -230,14 +214,14 @@ def test_login_cookie_and_denied_user(
     me = client.get("/api/me")
     assert me.status_code == 200
     assert me.json()["username"] == "alice"
-    denied = _login(stack, "bob", [])
-    denied_response = stack["last_login"]
-    assert isinstance(denied_response, httpx.Response)
-    assert denied_response.status_code == 403
-    assert "bob" in denied_response.text
-    assert denied.get("/api/me").status_code == 401
+    bob = _login(stack, "bob", [])
+    bob_profile = bob.get("/api/me")
+    assert bob_profile.status_code == 200
+    assert bob_profile.json()["username"] == "bob"
+    assert bob_profile.json()["role"] == "user"
+    assert bob.get("/api/admin/futu").status_code == 403
     client.close()
-    denied.close()
+    bob.close()
 
 
 def test_csrf_and_cross_user_404(stack: dict[str, object]) -> None:
@@ -345,18 +329,6 @@ def test_limits_cancel_timeout_and_interrupt(
 ) -> None:
     monkeypatch.setenv("ENGINE", "reference")
     monkeypatch.setenv("JOB_DELAY_SECONDS", "0")
-    allow = tmp_path / "allowlist.yaml"
-    allow.write_text(
-        yaml.safe_dump(
-            {
-                "issuer": provider.issuer,
-                "allowed_groups": ["backtest"],
-                "users": [],
-                "admins": [],
-            }
-        ),
-        encoding="utf-8",
-    )
     port = _free_port()
     cert, key = _tls(tmp_path)
     base = f"https://127.0.0.1:{port}"
@@ -368,7 +340,6 @@ def test_limits_cancel_timeout_and_interrupt(
         session_secret="s" * 32,
         oidc_issuer=provider.issuer,
         oidc_client_secret="backtest-secret",
-        allowlist_file=allow,
         engine="reference",
         job_timeout_seconds=1,
     )
@@ -620,18 +591,6 @@ def test_immediate_restart_requeues_a_fresh_running_job(
 ) -> None:
     monkeypatch.setenv("ENGINE", "reference")
     monkeypatch.setenv("JOB_DELAY_SECONDS", "30")
-    allow = tmp_path / "allowlist.yaml"
-    allow.write_text(
-        yaml.safe_dump(
-            {
-                "issuer": provider.issuer,
-                "allowed_groups": ["backtest"],
-                "users": [],
-                "admins": [],
-            }
-        ),
-        encoding="utf-8",
-    )
     port = _free_port()
     cert, key = _tls(tmp_path)
     base = f"https://127.0.0.1:{port}"
@@ -643,7 +602,6 @@ def test_immediate_restart_requeues_a_fresh_running_job(
         session_secret="s" * 32,
         oidc_issuer=provider.issuer,
         oidc_client_secret="backtest-secret",
-        allowlist_file=allow,
         engine="reference",
     )
     quote = RecordingQuote()
@@ -749,18 +707,6 @@ def test_futu_rerun_does_not_call_again(stack: dict[str, object]) -> None:
 
 
 def test_global_queue_limit(tmp_path: Path, provider: OidcProvider) -> None:
-    allow = tmp_path / "allowlist.yaml"
-    allow.write_text(
-        yaml.safe_dump(
-            {
-                "issuer": provider.issuer,
-                "allowed_groups": ["backtest"],
-                "users": [],
-                "admins": [],
-            }
-        ),
-        encoding="utf-8",
-    )
     port = _free_port()
     cert, key = _tls(tmp_path)
     base = f"https://127.0.0.1:{port}"
@@ -772,7 +718,6 @@ def test_global_queue_limit(tmp_path: Path, provider: OidcProvider) -> None:
         session_secret="s" * 32,
         oidc_issuer=provider.issuer,
         oidc_client_secret="backtest-secret",
-        allowlist_file=allow,
         max_active_jobs_per_user=30,
         max_queued_jobs=20,
     )

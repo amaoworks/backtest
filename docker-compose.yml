@@ -16,7 +16,6 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-backtest}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
-      ALLOWLIST_FILE: /config/allowlist.yaml
       FUTU_OPEND_HOST: ${FUTU_OPEND_HOST:-opend}
       FUTU_OPEND_PORT: ${FUTU_OPEND_PORT:-11111}
       FUTU_RATE_LIMIT_PER_30S: ${FUTU_RATE_LIMIT_PER_30S:-50}
@@ -24,12 +23,6 @@ services:
       ENGINE: ${ENGINE:-nautilus}
     volumes: &backend-volumes
       - backtest-data:/data
-      - type: bind
-        source: ${ALLOWLIST_FILE:-./configs/allowlist.example.yaml}
-        target: /config/allowlist.yaml
-        read_only: true
-        bind:
-          create_host_path: false
     healthcheck:
       test:
         - CMD
