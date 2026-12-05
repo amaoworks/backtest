@@ -3,6 +3,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -511,6 +512,78 @@ def _result(client: httpx.Client, job_id: str) -> dict[str, object]:
     payload = response.json()
     assert isinstance(payload, dict)
     return payload
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_slow_quote_does_not_block_the_worker(
+    stack: dict[str, object], monkeypatch: pytest.MonkeyPatch, cancel: bool
+) -> None:
+    quote = stack["quote"]
+    settings = stack["settings"]
+    assert isinstance(quote, RecordingQuote) and isinstance(settings, Settings)
+    started = threading.Event()
+    release = threading.Event()
+
+    def delayed_quote(*_args: object) -> list[dict[str, object]]:
+        started.set()
+        assert release.wait(30)
+        return []
+
+    monkeypatch.setattr(quote, "history_rows", delayed_quote)
+    settings.job_timeout_seconds = 30 if cancel else 2
+    days = _days()
+    body = {
+        "start": days[0].isoformat(),
+        "end": days[-1].isoformat(),
+        "capital": 25000,
+        "strategy": {"id": "buy_hold", "params": {}},
+    }
+    try:
+        with closing(_login(stack)) as user:
+            response = user.post(
+                "/api/jobs",
+                headers=HEADERS,
+                json={
+                    **body,
+                    "data": {"source": "futu", "symbol": "US.SPY", "period": "1d"},
+                },
+            )
+            assert response.status_code == 202, response.text
+            job_id = response.json()["id"]
+            assert started.wait(5)
+            if cancel:
+                response = user.post(f"/api/jobs/{job_id}/cancel", headers=HEADERS)
+                assert response.status_code == 200
+            finished = _wait(user, job_id, timeout=5)
+            if cancel:
+                assert finished["status"] == "canceled"
+            else:
+                assert finished["status"] == "failed"
+                assert isinstance(finished["error"], dict)
+                assert finished["error"]["code"] == "JOB_TIMEOUT"
+
+            settings.job_timeout_seconds = 20
+            upload = user.post(
+                "/api/uploads",
+                headers=HEADERS,
+                files={"file": ("bars.csv", _csv(days), "text/csv")},
+                data={"symbol": "US.SPY"},
+            )
+            assert upload.status_code == 200, upload.text
+            response = user.post(
+                "/api/jobs",
+                headers=HEADERS,
+                json={
+                    **body,
+                    "data": {"source": "upload", "upload_id": upload.json()["id"]},
+                },
+            )
+            assert response.status_code == 202, response.text
+            assert (
+                _wait(user, response.json()["id"], timeout=15)["status"] == "succeeded"
+            )
+    finally:
+        release.set()
 
 
 def _wait_status(client: httpx.Client, job_id: str, status: str) -> None:

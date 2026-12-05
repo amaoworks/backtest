@@ -12,7 +12,7 @@ from backtest.data.csv_import import parse_csv
 from backtest.data.errors import DataError
 from backtest.data.futu_client import FutuQuoteClient, Quota, SymbolInfo, TokenBucket
 from backtest.data.normalize import normalize_futu_rows
-from backtest.data.snapshot import Snapshot
+from backtest.data.snapshot import Bar, Snapshot
 from backtest.data.snapshot_store import load_snapshot, store_snapshot
 from backtest.data.validate import prepare_market
 from backtest.db.base import Base
@@ -86,9 +86,11 @@ class Clock:
 
 
 class StubContext:
-    def __init__(self, pages: list[tuple[list[dict[str, object]], str | None]]) -> None:
+    def __init__(
+        self, pages: list[tuple[list[dict[str, object]], bytes | None]]
+    ) -> None:
         self.pages = pages
-        self.calls: list[str | None] = []
+        self.calls: list[bytes | None] = []
         self.closed = 0
 
     def request_history_kline(
@@ -99,7 +101,7 @@ class StubContext:
         ktype: object = None,
         autype: object = None,
         max_count: int = 1000,
-        page_req_key: str | None = None,
+        page_req_key: bytes | None = None,
         extended_time: bool = False,
     ) -> tuple[int, object, object]:
         del code, start, end, ktype, autype, max_count, extended_time
@@ -474,7 +476,7 @@ def test_cache_hit_miss_and_qfq_generation(tmp_path: Path) -> None:
     loaded = load_bars(
         root=tmp_path,
         store=store,
-        client=client,
+        history_rows=client.history_rows,
         symbol="US.SPY",
         period="1d",
         adjustment="qfq",
@@ -489,7 +491,7 @@ def test_cache_hit_miss_and_qfq_generation(tmp_path: Path) -> None:
     again = load_bars(
         root=tmp_path,
         store=store,
-        client=client,
+        history_rows=client.history_rows,
         symbol="US.SPY",
         period="1d",
         adjustment="qfq",
@@ -505,7 +507,7 @@ def test_cache_hit_miss_and_qfq_generation(tmp_path: Path) -> None:
     partial = load_bars(
         root=tmp_path,
         store=store,
-        client=client,
+        history_rows=client.history_rows,
         symbol="US.SPY",
         period="1d",
         adjustment="qfq",
@@ -523,7 +525,7 @@ def test_cache_hit_miss_and_qfq_generation(tmp_path: Path) -> None:
     load_bars(
         root=tmp_path,
         store=store,
-        client=client,
+        history_rows=client.history_rows,
         symbol="US.SPY",
         period="1d",
         adjustment="qfq",
@@ -544,7 +546,7 @@ def test_cache_hit_miss_and_qfq_generation(tmp_path: Path) -> None:
     overlap = load_bars(
         root=tmp_path,
         store=store,
-        client=client,
+        history_rows=client.history_rows,
         symbol="US.SPY",
         period="1d",
         adjustment="qfq",
@@ -556,6 +558,68 @@ def test_cache_hit_miss_and_qfq_generation(tmp_path: Path) -> None:
     assert client.calls == []
     assert overlap[0].close == 101
     session.close()
+
+
+def test_cache_backfills_with_one_adjustment_generation(tmp_path: Path) -> None:
+    days = list(sessions_between(date(2024, 1, 2), date(2024, 1, 10)))
+    rows = {day: [_row(day.isoformat(), 100)] for day in days}
+    client = TableClient(rows)
+    engine = make_engine(f"sqlite:///{tmp_path / 'app.db'}")
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine).begin() as session:
+        store = CoverageStore(session)
+
+        def load(start: date, end: date) -> tuple[Bar, ...]:
+            return load_bars(
+                root=tmp_path,
+                store=store,
+                history_rows=client.history_rows,
+                symbol="US.SPY",
+                period="1d",
+                adjustment="qfq",
+                start=start,
+                end=end,
+                now=datetime(2024, 1, 18, 18, tzinfo=ET),
+                time_semantics="bar_start",
+            )
+
+        assert len(load(days[2], days[-1])) == len(days) - 2
+        rows.update({day: [_row(day.isoformat(), 50)] for day in days})
+        client.calls.clear()
+        bars = load(days[0], days[3])
+        assert [bar.close for bar in bars] == [50] * 4
+        assert client.calls == [(days[0], days[2]), (days[0], days[-1])]
+        assert store.generation("US.SPY", "1d", "qfq") == 2
+        client.calls.clear()
+        assert load(days[-1], days[-1])[0].close == 50
+        assert client.calls == []
+
+
+def test_cache_rebuilds_when_only_database_is_restored(tmp_path: Path) -> None:
+    day = date(2024, 1, 2)
+    client = TableClient({day: [_row(day.isoformat())]})
+    engine = make_engine(f"sqlite:///{tmp_path / 'app.db'}")
+    Base.metadata.create_all(engine)
+    now = datetime(2024, 1, 18, 18, tzinfo=ET)
+    with sessionmaker(bind=engine).begin() as session:
+        store = CoverageStore(session)
+        store.replace("US.SPY", "1d", "qfq", 1, [(day, day)], now)
+        for expected_calls in ([(day, day)], []):
+            client.calls.clear()
+            bars = load_bars(
+                root=tmp_path,
+                store=store,
+                history_rows=client.history_rows,
+                symbol="US.SPY",
+                period="1d",
+                adjustment="qfq",
+                start=day,
+                end=day,
+                now=now,
+                time_semantics="bar_start",
+            )
+            assert [bar.trading_date for bar in bars] == [day]
+            assert client.calls == expected_calls
 
 
 def test_snapshot_hash_keeps_warmup_separate_and_rerun_matches(
@@ -590,7 +654,7 @@ def test_futu_client_pages_quota_and_rate_limit() -> None:
 
     stub = StubContext(
         [
-            ([_row("2024-01-02 09:30:00")], "page-2"),
+            ([_row("2024-01-02 09:30:00")], b"\x00\xffpage-2"),
             ([_row("2024-01-02 09:35:00")], None),
         ]
     )
@@ -608,7 +672,7 @@ def test_futu_client_pages_quota_and_rate_limit() -> None:
         "2024-01-02 09:30:00",
         "2024-01-02 09:35:00",
     ]
-    assert stub.calls == [None, "page-2"]
+    assert stub.calls == [None, b"\x00\xffpage-2"]
     client.ensure_quota("US.QQQ", set())
     with pytest.raises(DataError) as quota:
         client.ensure_quota("US.SPY", set())

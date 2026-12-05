@@ -51,7 +51,11 @@ jobs:
           pnpm --dir frontend openapi:generate
           git diff --exit-code -- frontend/src/api/schema.d.ts
           pnpm --dir frontend test
-          pnpm --dir frontend build
+
+      - name: Run browser end-to-end tests
+        run: |
+          pnpm --dir frontend exec playwright install --with-deps chromium
+          pnpm --dir frontend test:e2e
 
       - name: Smoke test Docker Compose
         run: |

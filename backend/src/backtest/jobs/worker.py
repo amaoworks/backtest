@@ -10,6 +10,7 @@ from backtest.data.futu_client import FutuQuoteClient, HistoryClient
 from backtest.db.models import AuditLog, CoverageSegment, Job, Upload, Worker
 from backtest.db.session import make_session_factory, session_scope
 from backtest.ids import new_id
+from backtest.jobs.quote import QuoteRequests
 from backtest.jobs.runner import _remove, execute_job
 
 
@@ -141,6 +142,7 @@ def serve(settings: Settings, client: HistoryClient, stop: threading.Event) -> N
     factory = make_session_factory(settings.sqlite_url())
     recover_interrupted(factory)
     cleanup_expired(settings, factory)
+    requests = QuoteRequests()
     worker_id = new_id()
     with session_scope(factory) as session:
         session.add(
@@ -161,7 +163,7 @@ def serve(settings: Settings, client: HistoryClient, stop: threading.Event) -> N
             cleanup_expired(settings, factory)
             last_cleanup = now
         if now - last_probe >= 60:
-            _probe(factory, worker_id, client)
+            _probe(factory, worker_id, client, requests)
             last_probe = now
             last_beat = now
         elif now - last_beat >= 5:
@@ -171,7 +173,7 @@ def serve(settings: Settings, client: HistoryClient, stop: threading.Event) -> N
         if job_id is None:
             stop.wait(0.2 if settings.app_env == "dev" else 1)
             continue
-        execute_job(job_id, settings, client, factory, stop.is_set)
+        execute_job(job_id, settings, client, factory, stop.is_set, requests)
 
 
 def _beat(factory: sessionmaker[Session], worker_id: str) -> None:
@@ -182,27 +184,31 @@ def _beat(factory: sessionmaker[Session], worker_id: str) -> None:
 
 
 def _probe(
-    factory: sessionmaker[Session], worker_id: str, client: HistoryClient
+    factory: sessionmaker[Session],
+    worker_id: str,
+    client: HistoryClient,
+    requests: QuoteRequests,
 ) -> None:
     status = "down"
     used = None
     remaining = None
-    holder: dict[str, object] = {}
+    deadline = time_monotonic() + 2
 
-    def read_quota() -> None:
-        try:
-            holder["quota"] = client.quota()
-        except Exception as error:
-            holder["error"] = error
+    def check() -> None:
+        if time_monotonic() >= deadline:
+            raise TimeoutError
 
-    probe = threading.Thread(target=read_quota, daemon=True)
-    probe.start()
-    probe.join(2)
-    quota = holder.get("quota")
-    if quota is not None and "error" not in holder:
+    try:
+        if isinstance(client, FutuQuoteClient):
+            quota = requests.call(lambda stop: client.quota(stop=stop), check)
+        else:
+            quota = requests.call(lambda _: client.quota(), check)
+    except Exception:
+        quota = None
+    if quota is not None:
         status = "ok"
-        used = getattr(quota, "used", None)
-        remaining = getattr(quota, "remaining", None)
+        used = quota.used
+        remaining = quota.remaining
     with session_scope(factory) as session:
         worker = session.get(Worker, worker_id)
         if worker is None:

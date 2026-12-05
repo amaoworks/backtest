@@ -1,7 +1,8 @@
 import json
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -10,14 +11,15 @@ from backtest.config import Settings
 from backtest.data.cache import load_bars
 from backtest.data.calendar import previous_session
 from backtest.data.errors import DataError
-from backtest.data.futu_client import HistoryClient
+from backtest.data.futu_client import FutuQuoteClient, HistoryClient
 from backtest.data.parquet_io import read_bars
 from backtest.data.snapshot import Bar, DataSource, Snapshot
 from backtest.data.snapshot_store import load_snapshot, store_snapshot
 from backtest.data.validate import prepare_market
 from backtest.db.coverage import CoverageStore
 from backtest.db.models import Job, Upload
-from backtest.strategies.schemas import RunConfig, SmaCross
+from backtest.jobs.quote import QuoteRequests
+from backtest.strategies.schemas import Period, RunConfig, SmaCross
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +45,12 @@ def config_from_payload(payload: dict[str, object]) -> RunConfig:
 
 
 def materialize(
-    job: Job, settings: Settings, client: HistoryClient, session: Session
+    job: Job,
+    settings: Settings,
+    client: HistoryClient,
+    session: Session,
+    requests: QuoteRequests,
+    check: Callable[[], None],
 ) -> PreparedRun:
     payload = json.loads(job.config_json)
     if job.snapshot_hash:
@@ -78,7 +85,17 @@ def materialize(
         adjustment = str(data.get("adjustment") or "qfq")
         source = "futu"
         upload_id = None
-        bars = _futu_bars(settings, client, session, symbol, period, adjustment, config)
+        bars = _futu_bars(
+            settings,
+            client,
+            session,
+            symbol,
+            period,
+            adjustment,
+            config,
+            requests,
+            check,
+        )
     if period not in ("1d", "5m"):
         raise DataError("VALIDATION_ERROR", "周期只支持日线或 5 分钟线。")
     prepared = prepare_market(
@@ -114,21 +131,44 @@ def _futu_bars(
     period: str,
     adjustment: str,
     config: RunConfig,
+    requests: QuoteRequests,
+    check: Callable[[], None],
 ) -> tuple[Bar, ...]:
     start = _warmup_start(config, period, config.start)  # type: ignore[arg-type]
     store = CoverageStore(session)
 
     def before_fetch() -> None:
-        if hasattr(client, "ensure_quota"):
-            since = utcnow().replace(tzinfo=None)
-            from datetime import timedelta
+        ensure_quota = getattr(client, "ensure_quota", None)
+        if ensure_quota is None:
+            return
+        known = store.symbols_since(utcnow() - timedelta(days=30))
+        if isinstance(client, FutuQuoteClient):
+            futu: FutuQuoteClient = client
+            requests.call(
+                lambda stop: futu.ensure_quota(symbol, known, stop=stop), check
+            )
+        else:
+            requests.call(lambda _: ensure_quota(symbol, known), check)
 
-            client.ensure_quota(symbol, store.symbols_since(since - timedelta(days=30)))  # type: ignore[attr-defined]
+    def history_rows(
+        code: str, first: date, last: date, period: Period, adjustment: str
+    ) -> list[dict[str, object]]:
+        if isinstance(client, FutuQuoteClient):
+            futu: FutuQuoteClient = client
+            return requests.call(
+                lambda stop: futu.history_rows(
+                    code, first, last, period, adjustment, stop=stop
+                ),
+                check,
+            )
+        return requests.call(
+            lambda _: client.history_rows(code, first, last, period, adjustment), check
+        )
 
     return load_bars(
         root=settings.data_dir,
         store=store,
-        client=client,
+        history_rows=history_rows,
         symbol=symbol,
         period=period,  # type: ignore[arg-type]
         adjustment=adjustment,

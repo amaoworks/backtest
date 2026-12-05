@@ -252,7 +252,8 @@ quote_ctx.request_history_kline(
 - 键：`(symbol, period, adjustment)`。存储：`/data/cache/futu/{symbol}/{period}/{adjustment}/gen-{n}/{yyyy}.parquet`。
 - `coverage_segments` 表记录每个键已覆盖的连续交易日区间与 `generation`。
 - 请求区间完全覆盖 → 直接读缓存；部分覆盖 → 只补拉缺失段。
-- **前复权失效检测**：补拉时额外多取与已缓存数据重叠的 1 个交易日，若该日 OHLC 与缓存不一致（相对误差 > 1e-9），说明发生了新的除权，`generation + 1`，整个键按新代重新拉取已覆盖区间。旧代文件保留到无快照引用后由 GC 清理。
+- **前复权失效检测**：补拉时纳入缺失段前后紧邻的已缓存交易日。若重叠日 OHLC 与缓存不一致（相对误差 > 1e-9），则 `generation + 1`，按新代拉取原缓存和本次所需区间。旧代文件保留到无快照引用后由 GC 清理。
+- 从不含行情文件的备份恢复后，缺少文件或交易日的区间按缓存未命中处理。
 - 只缓存已完整收盘的交易日。
 
 ### 5.6 快照与哈希
@@ -623,7 +624,7 @@ stateDiagram-v2
    ```
    无任务时每 1 秒轮询一次。
 3. **执行**："取数 → 校验 → 快照"在 `worker` 父进程内完成（复用单例 `OpenQuoteContext` 与令牌桶，每页/每步检查 `cancel_requested` 与总超时）；"引擎运行 → 指标计算 → 写结果"在 `multiprocessing`（`spawn`）子进程中执行，便于隔离内存并在超时或取消时强制终止。父进程每 5 秒写 `heartbeat_at`，并检查 `cancel_requested`。
-4. **超时**：`JOB_TIMEOUT_SECONDS`（默认 600）到期即终止子进程，置 `failed / JOB_TIMEOUT`。
+4. **超时**：`JOB_TIMEOUT_SECONDS`（默认 600）从取数前开始计时。到期时停止等待富途请求或终止引擎子进程，置 `failed / JOB_TIMEOUT`。取消或超时后，已进入 SDK 的同步调用可在自身时限内结束，后续行情页不会继续发起。
 5. **写结果**：先写入 `results/{job_id}.tmp/`，完成后原子 `rename` 为 `results/{job_id}/`，再在同一事务中写 `results` 行并置 `succeeded`。
 6. **串行**：MVP 只运行 1 个 worker，并发数 1。
 
@@ -1011,7 +1012,7 @@ volumes: {backtest-data: {}, caddy-data: {}, web-dist: {}}
 ### 14.4 备份与恢复
 
 - `deploy/scripts/backup.sh` 每日由宿主机 cron 执行：`sqlite3 /data/app.db ".backup '/backup/app-YYYYMMDD.db'"`，然后 `rsync` 同步 `results/ snapshots/ uploads/`（缓存可重建，不备份）。保留 14 天。
-- `restore.md`：停止 `api`/`worker` → 恢复数据库与目录 → 启动 → 抽查 3 个历史结果能打开、1 个能复跑。
+- `restore.md`：停止 `api`/`worker` → 恢复数据库与目录并清空缓存 → 启动 → 抽查 3 个历史结果能打开、1 个能复跑，并用旧缓存区间提交一个新富途任务。
 - 第 5 步必须完成一次恢复演练。
 
 ### 14.5 日志与监控

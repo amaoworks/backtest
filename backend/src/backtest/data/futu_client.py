@@ -31,15 +31,20 @@ class TokenBucket:
         self._sleep = sleep
         self._stamps: deque[float] = deque()
 
-    def acquire(self) -> None:
+    def acquire(self, stop: threading.Event | None = None) -> None:
         while True:
+            _check_stop(stop)
             now = self._monotonic()
             while self._stamps and now - self._stamps[0] >= self.window_seconds:
                 self._stamps.popleft()
             if len(self._stamps) < self.limit:
                 self._stamps.append(now)
                 return
-            self._sleep(self.window_seconds - (now - self._stamps[0]))
+            delay = self.window_seconds - (now - self._stamps[0])
+            if stop is None:
+                self._sleep(delay)
+            else:
+                stop.wait(delay)
 
 
 class QuoteContext(Protocol):
@@ -51,7 +56,7 @@ class QuoteContext(Protocol):
         ktype: object = None,
         autype: object = None,
         max_count: int = 1000,
-        page_req_key: str | None = None,
+        page_req_key: bytes | None = None,
         extended_time: bool = False,
     ) -> tuple[int, object, object]: ...
 
@@ -80,6 +85,9 @@ class Quota:
     used: int
     remaining: int
     symbols: frozenset[str]
+
+
+type HistoryRows = Callable[[str, date, date, Period, str], list[dict[str, object]]]
 
 
 class HistoryClient(Protocol):
@@ -126,15 +134,17 @@ class FutuQuoteClient:
         end: date,
         period: Period,
         adjustment: str,
+        *,
+        stop: threading.Event | None = None,
     ) -> list[dict[str, object]]:
         from futu import AuType, KLType
 
         ktype = KLType.K_DAY if period == "1d" else KLType.K_5M
         autype = AuType.NONE if adjustment == "none" else AuType.QFQ
         rows: list[dict[str, object]] = []
-        page_key: str | None = None
+        page_key: bytes | None = None
         while True:
-            self.bucket.acquire()
+            self.bucket.acquire(stop)
             logger.info(
                 "futu history kline",
                 extra={
@@ -153,17 +163,20 @@ class FutuQuoteClient:
                     max_count=1000,
                     page_req_key=page_key,
                     extended_time=False,
-                )
+                ),
+                stop=stop,
             )
             self._raise_ret(ret, data)
             rows.extend(_frame_rows(data))
-            page_key = str(next_key) if next_key else None
-            if page_key is None:
+            if not next_key:
                 return rows
+            if not isinstance(next_key, bytes):
+                raise DataError("DATA_SOURCE_UNAVAILABLE", "富途返回了无效的分页键。")
+            page_key = next_key
 
-    def quota(self) -> Quota:
+    def quota(self, *, stop: threading.Event | None = None) -> Quota:
         ret, data = self._retry(
-            lambda: self._context_or_open().get_history_kl_quota(True)
+            lambda: self._context_or_open().get_history_kl_quota(True), stop=stop
         )
         self._raise_ret(ret, data)
         parts = _objects(data)
@@ -175,8 +188,10 @@ class FutuQuoteClient:
             _quota_symbols(parts[2] if len(parts) > 2 else ()),
         )
 
-    def ensure_quota(self, code: str, known_symbols: set[str]) -> None:
-        snapshot = self.quota()
+    def ensure_quota(
+        self, code: str, known_symbols: set[str], *, stop: threading.Event | None = None
+    ) -> None:
+        snapshot = self.quota(stop=stop)
         if snapshot.remaining > 0 or code in snapshot.symbols or code in known_symbols:
             return
         raise DataError("FUTU_QUOTA_EXCEEDED", "富途历史 K 线额度已用完")
@@ -241,12 +256,22 @@ class FutuQuoteClient:
     def _open(self) -> QuoteContext:
         from futu import OpenQuoteContext
 
-        return cast(QuoteContext, OpenQuoteContext(host=self.host, port=self.port))
+        context = OpenQuoteContext(
+            host=self.host, port=self.port, is_async_connect=True
+        )
+        context.set_sync_query_connect_timeout(10)
+        return cast(QuoteContext, context)
 
-    def _retry(self, call: Callable[[], tuple[object, ...]]) -> tuple[object, ...]:
+    def _retry(
+        self,
+        call: Callable[[], tuple[object, ...]],
+        *,
+        stop: threading.Event | None = None,
+    ) -> tuple[object, ...]:
         delay = 1.0
         last: Exception | None = None
         for _attempt in range(3):
+            _check_stop(stop)
             try:
                 return call()
             except DataError:
@@ -254,7 +279,10 @@ class FutuQuoteClient:
             except Exception as error:
                 last = error
                 self.close()
-                self._sleep(delay)
+                if stop is None:
+                    self._sleep(delay)
+                else:
+                    stop.wait(delay)
                 delay *= 2
         raise DataError("DATA_SOURCE_UNAVAILABLE", "富途行情服务暂不可用") from last
 
@@ -269,6 +297,11 @@ class FutuQuoteClient:
         if "额度" in message or "quota" in message.lower():
             raise DataError("FUTU_QUOTA_EXCEEDED", "富途历史 K 线额度已用完")
         raise DataError("DATA_SOURCE_UNAVAILABLE", message or "富途行情服务暂不可用")
+
+
+def _check_stop(stop: threading.Event | None) -> None:
+    if stop is not None and stop.is_set():
+        raise InterruptedError("富途请求已取消。")
 
 
 def _objects(value: object) -> list[object]:

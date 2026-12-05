@@ -1,14 +1,15 @@
 from collections import defaultdict
-from collections.abc import Callable, Sequence
-from datetime import date, datetime
+from collections.abc import Callable, Iterable, Sequence
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from backtest.data.calendar import (
     last_closed_session,
+    next_session,
     previous_session,
     sessions_between,
 )
-from backtest.data.futu_client import HistoryClient
+from backtest.data.futu_client import HistoryRows
 from backtest.data.normalize import TimeSemantics, normalize_futu_rows
 from backtest.data.parquet_io import read_bars, write_bars
 from backtest.data.snapshot import Bar
@@ -20,7 +21,7 @@ def load_bars(
     *,
     root: Path,
     store: CoverageStore,
-    client: HistoryClient,
+    history_rows: HistoryRows,
     symbol: str,
     period: Period,
     adjustment: str,
@@ -42,51 +43,70 @@ def load_bars(
         covered: set[date] = set()
     else:
         covered = _expand(store.ranges(symbol, period, adjustment, generation))
-    missing = [day for day in wanted if day not in covered]
+    # The database may have been restored without the cache files.
+    cached = _read(
+        root, symbol, period, adjustment, generation, covered.intersection(wanted)
+    )
+    present = {bar.trading_date for bar in cached}
+    missing = [day for day in wanted if day not in present]
     if not missing:
-        return _read(root, symbol, period, adjustment, generation, wanted)
+        return cached
+    covered.difference_update(missing)
     if before_fetch is not None:
         before_fetch()
     for span_start, span_end in _spans(missing):
         previous = previous_session(span_start)
-        overlap = previous if previous in covered else None
+        following = next_session(span_end + timedelta(days=1))
+        overlaps: set[date] = (
+            {previous, following} & covered if adjustment == "qfq" else set()
+        )
         fetched = _fetch(
-            client,
+            history_rows,
             symbol,
             period,
             adjustment,
-            overlap or span_start,
-            span_end,
+            min(overlaps | {span_start}),
+            max(overlaps | {span_end}),
             time_semantics,
         )
-        if overlap is not None and adjustment == "qfq":
-            old = _read(root, symbol, period, adjustment, generation, [overlap])
-            new = [bar for bar in fetched if bar.trading_date == overlap]
-            if old and new and _changed(old, new):
-                refetch_start = min(covered)
-                refetch_end = max(wanted)
+        if overlaps:
+            old = _read(root, symbol, period, adjustment, generation, overlaps)
+            new = [bar for bar in fetched if bar.trading_date in overlaps]
+            if _overlap_changed(old, new):
                 refetched = _fetch(
-                    client,
+                    history_rows,
                     symbol,
                     period,
                     adjustment,
-                    refetch_start,
-                    refetch_end,
+                    min(min(covered), start),
+                    max(max(covered), end),
                     time_semantics,
                 )
                 generation += 1
-                _write(root, symbol, period, adjustment, generation, refetched)
+                _write(
+                    root,
+                    symbol,
+                    period,
+                    adjustment,
+                    generation,
+                    refetched,
+                    replace=True,
+                )
                 present = {bar.trading_date for bar in refetched}
                 _save(store, symbol, period, adjustment, generation, present, now)
-                return _read(root, symbol, period, adjustment, generation, wanted)
+                return tuple(
+                    bar for bar in refetched if start <= bar.trading_date <= end
+                )
         _write(root, symbol, period, adjustment, generation, fetched)
         covered.update(bar.trading_date for bar in fetched)
-        _save(store, symbol, period, adjustment, generation, covered, now)
-    return _read(root, symbol, period, adjustment, generation, wanted)
+    _save(store, symbol, period, adjustment, generation, covered, now)
+    return _read(
+        root, symbol, period, adjustment, generation, covered.intersection(wanted)
+    )
 
 
 def _fetch(
-    client: HistoryClient,
+    history_rows: HistoryRows,
     symbol: str,
     period: Period,
     adjustment: str,
@@ -94,7 +114,7 @@ def _fetch(
     end: date,
     time_semantics: TimeSemantics,
 ) -> list[Bar]:
-    rows = client.history_rows(symbol, start, end, period, adjustment)
+    rows = history_rows(symbol, start, end, period, adjustment)
     bars = normalize_futu_rows(
         rows,
         symbol=symbol,
@@ -124,6 +144,19 @@ def _spans(days: Sequence[date]) -> list[tuple[date, date]]:
         start = previous = day
     spans.append((start, previous))
     return spans
+
+
+def _overlap_changed(old: Sequence[Bar], new: Sequence[Bar]) -> bool:
+    old_by_day: dict[date, list[Bar]] = defaultdict(list)
+    new_by_day: dict[date, list[Bar]] = defaultdict(list)
+    for bar in old:
+        old_by_day[bar.trading_date].append(bar)
+    for bar in new:
+        new_by_day[bar.trading_date].append(bar)
+    return any(
+        _changed(old_by_day[day], new_by_day[day])
+        for day in old_by_day.keys() & new_by_day.keys()
+    )
 
 
 def _changed(old: Sequence[Bar], new: Sequence[Bar]) -> bool:
@@ -166,13 +199,15 @@ def _write(
     adjustment: str,
     generation: int,
     bars: Sequence[Bar],
+    *,
+    replace: bool = False,
 ) -> None:
     grouped: dict[int, list[Bar]] = defaultdict(list)
     for bar in bars:
         grouped[bar.trading_date.year].append(bar)
     for year, chunk in grouped.items():
         path = _year_path(root, symbol, period, adjustment, generation, year)
-        existing = read_bars(path) if path.exists() else []
+        existing = read_bars(path) if not replace and path.exists() else []
         merged = {bar.ts_close: bar for bar in existing}
         for bar in chunk:
             merged[bar.ts_close] = bar
@@ -185,7 +220,7 @@ def _read(
     period: str,
     adjustment: str,
     generation: int,
-    days: Sequence[date],
+    days: Iterable[date],
 ) -> tuple[Bar, ...]:
     wanted = set(days)
     years = {day.year for day in wanted}

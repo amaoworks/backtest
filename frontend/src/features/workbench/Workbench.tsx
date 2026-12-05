@@ -4,7 +4,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import { ApiError, api } from "../../api/client";
 import { getHealth } from "../../api/health";
 import { overlayCompatibility } from "../../lib/compare";
@@ -61,6 +61,7 @@ const initialSetup: SetupInput = {
 
 export function Workbench() {
   const queryClient = useQueryClient();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialRun = searchParams.get("run");
   const initialDay = searchParams.get("day");
@@ -249,6 +250,15 @@ export function Workbench() {
 
   // Sync URL query params (?run=...&day=...&event=...)
   useEffect(() => {
+    if (!me.isSuccess || (jobId && job.isPending)) return;
+    if (
+      job.data?.status === "succeeded" &&
+      (summary.isPending ||
+        overview.isPending ||
+        (activeDay && dayQuery.isPending))
+    ) {
+      return;
+    }
     const next = new URLSearchParams();
     if (jobId) next.set("run", jobId);
     if (activeDay) next.set("day", activeDay);
@@ -257,7 +267,19 @@ export function Workbench() {
     if (next.toString() !== searchParams.toString()) {
       setSearchParams(next, { replace: true });
     }
-  }, [activeDay, effectiveSelected, jobId, searchParams, setSearchParams]);
+  }, [
+    activeDay,
+    dayQuery.isPending,
+    effectiveSelected,
+    job.data?.status,
+    job.isPending,
+    jobId,
+    me.isSuccess,
+    overview.isPending,
+    searchParams,
+    setSearchParams,
+    summary.isPending,
+  ]);
 
   const currentSide = useMemo(
     () => ({
@@ -302,7 +324,8 @@ export function Workbench() {
     setSelected(null);
   }
 
-  if (me.isError) {
+  if (!me.isSuccess) {
+    const destination = location.pathname + location.search + location.hash;
     return (
       <main className="page login-page">
         <section className="panel login-card">
@@ -318,13 +341,18 @@ export function Workbench() {
           <p className="muted">
             请先通过 YPASS 登录后使用。界面所有时间均为美东时间（ET）。
           </p>
-          <p>
-            <a href="/api/auth/login?next=/">
-              <button className="primary" type="button">
+          {me.isPending ? (
+            <p role="status">正在检查登录状态…</p>
+          ) : (
+            <p>
+              <a
+                className="btn-link primary"
+                href={`/api/auth/login?next=${encodeURIComponent(destination)}`}
+              >
                 使用 YPASS 登录
-              </button>
-            </a>
-          </p>
+              </a>
+            </p>
+          )}
         </section>
       </main>
     );

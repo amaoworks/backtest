@@ -4,32 +4,26 @@ import os
 import sys
 import threading
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import uvicorn
 import yaml
 
-from backtest.api.main import create_app
 from backtest.config import Settings
 from backtest.jobs.worker import serve
 from tests.api.oidc_provider import OidcProvider
-from tests.api.test_platform import RecordingQuote
 
 
-def main() -> None:
+def main(data: Path) -> None:
     os.environ["ENGINE"] = "reference"
+    os.environ["DATA_DIR"] = str(data / "store")
+    from backtest.api.main import create_app
+    from tests.api.test_platform import RecordingQuote
+
     provider = OidcProvider()
     issuer = provider.start()
-    root = Path(__file__).resolve().parents[1]
-    data = root / ".e2e-data"
-    if data.exists():
-        for path in sorted(data.rglob("*"), reverse=True):
-            if path.is_file():
-                path.unlink()
-            else:
-                path.rmdir()
-    data.mkdir(parents=True, exist_ok=True)
     allow = data / "allowlist.yaml"
     allow.write_text(
         yaml.safe_dump(
@@ -56,9 +50,16 @@ def main() -> None:
     quote = RecordingQuote()
     app = create_app(settings, quote_client=quote)
     stop = threading.Event()
-    threading.Thread(target=serve, args=(settings, quote, stop), daemon=True).start()
-    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
+    worker = threading.Thread(target=serve, args=(settings, quote, stop), daemon=True)
+    worker.start()
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
+    finally:
+        stop.set()
+        worker.join(5)
+        provider.stop()
 
 
 if __name__ == "__main__":
-    main()
+    with TemporaryDirectory(prefix="backtest-e2e-") as directory:
+        main(Path(directory))

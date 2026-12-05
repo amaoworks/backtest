@@ -16,8 +16,17 @@ from backtest.db.models import Job, ResultRecord
 from backtest.db.session import session_scope
 from backtest.engine.base import BacktestError
 from backtest.jobs.market import materialize
+from backtest.jobs.quote import QuoteRequests
 from backtest.results.builder import ResultContext
 from backtest.results.export import read_json, write_error, write_result_tree
+
+
+class JobCanceled(Exception):
+    pass
+
+
+class WorkerStopping(Exception):
+    pass
 
 
 def child_entry(
@@ -67,21 +76,38 @@ def execute_job(
     client: HistoryClient,
     factory: sessionmaker[Session],
     stop: Callable[[], bool],
+    requests: QuoteRequests,
 ) -> None:
+    last_beat = time.monotonic()
+    deadline = last_beat + settings.job_timeout_seconds
+
+    def check() -> None:
+        nonlocal last_beat
+        if stop():
+            raise WorkerStopping
+        if _cancel_requested(factory, job_id):
+            raise JobCanceled
+        now = time.monotonic()
+        if now >= deadline:
+            raise DataError(
+                "JOB_TIMEOUT", f"回测超时（> {settings.job_timeout_seconds} 秒）"
+            )
+        if now - last_beat >= 5:
+            _touch(factory, job_id)
+            last_beat = now
+
     tmp = settings.data_dir / "results" / f"{job_id}.tmp"
     final = settings.data_dir / "results" / job_id
     if tmp.exists():
         _remove(tmp)
     try:
+        check()
         _stage(factory, job_id, "fetching_data")
-        if stop():
-            return
         with session_scope(factory) as session:
             job = session.get(Job, job_id)
-            if job is None or job.cancel_requested:
-                _mark_canceled(factory, job_id)
+            if job is None:
                 return
-            prepared = materialize(job, settings, client, session)
+            prepared = materialize(job, settings, client, session, requests, check)
             job.snapshot_hash = prepared.snapshot_hash
             job.stage = "validating"
             payload = json.loads(job.config_json)
@@ -93,8 +119,7 @@ def execute_job(
             config_json = job.config_json
             warnings = list(prepared.warnings)
             digest = prepared.snapshot_hash
-        if stop():
-            return
+        check()
         _stage(factory, job_id, "running_engine")
         ctx = multiprocessing.get_context("spawn")
         process = ctx.Process(
@@ -110,35 +135,15 @@ def execute_job(
             ),
         )
         process.start()
-        deadline = time.monotonic() + settings.job_timeout_seconds
-        last_beat = 0.0
-        while process.is_alive():
-            now = time.monotonic()
-            if stop():
+        try:
+            while process.is_alive():
+                check()
+                process.join(0.2)
+            check()
+        finally:
+            if process.is_alive():
                 process.kill()
                 process.join(5)
-                return
-            if _cancel_requested(factory, job_id):
-                process.kill()
-                process.join(5)
-                _mark_canceled(factory, job_id)
-                _remove(tmp)
-                return
-            if now >= deadline:
-                process.kill()
-                process.join(5)
-                _fail(
-                    factory,
-                    job_id,
-                    "JOB_TIMEOUT",
-                    f"回测超时（> {settings.job_timeout_seconds} 秒）",
-                )
-                _remove(tmp)
-                return
-            if now - last_beat >= 5:
-                _touch(factory, job_id)
-                last_beat = now
-            process.join(0.2)
         if process.exitcode == 0 and (tmp / "summary.json").exists():
             _stage(factory, job_id, "saving")
             if final.exists():
@@ -203,6 +208,11 @@ def execute_job(
             _remove(tmp)
             return
         _fail(factory, job_id, "ENGINE_ERROR", "回测进程异常退出。")
+    except JobCanceled:
+        _mark_canceled(factory, job_id)
+        _remove(tmp)
+    except WorkerStopping:
+        _remove(tmp)
     except (DataError, BacktestError) as error:
         _fail(factory, job_id, error.code, str(error))
         _remove(tmp)

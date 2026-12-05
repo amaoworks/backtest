@@ -95,7 +95,7 @@ def _run_cached(
     bars = load_bars(
         root=root,
         store=store,
-        client=client,
+        history_rows=client.history_rows,
         symbol="US.SPY",
         period=period,  # type: ignore[arg-type]
         adjustment="none",
@@ -128,7 +128,7 @@ def _warm(
     load_bars(
         root=root,
         store=store,
-        client=client,
+        history_rows=client.history_rows,
         symbol="US.SPY",
         period=period,  # type: ignore[arg-type]
         adjustment="none",

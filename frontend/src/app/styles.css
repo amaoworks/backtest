@@ -59,7 +59,8 @@ button:hover:not(:disabled),
 .btn-link:hover:not(.disabled) {
   border-color: #637b92;
 }
-button.primary {
+button.primary,
+.btn-link.primary {
   background: var(--mint);
   border-color: var(--mint);
   color: #0b2420;

@@ -29,7 +29,16 @@ test("setup, review, playback, overlay, and export", async ({ page }) => {
   await page.getByRole("link", { name: "使用 YPASS 登录" }).click();
   await expect(page.getByRole("button", { name: "运行回测" })).toBeVisible();
   await page.getByLabel("数据源").selectOption("upload");
+  const uploading = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/uploads",
+  );
   await page.getByLabel("上传 CSV").setInputFiles("public/sample-daily.csv");
+  const upload = await uploading;
+  expect(upload.status()).toBe(200);
+  const { id: uploadId } = (await upload.json()) as { id: string };
+  await expect(page.getByLabel("已上传文件")).toHaveValue(uploadId);
   await expect(page.getByRole("status").first()).toContainText("已上传行情");
   await page.getByLabel("策略").selectOption("sma_cross");
   await expect(page.getByLabel("止损（%，0 关闭）")).toBeVisible();
@@ -61,6 +70,31 @@ test("setup, review, playback, overlay, and export", async ({ page }) => {
   );
   await expect(page.getByTestId("fill-detail")).toContainText("成交");
   await expect(page.getByTestId("fill-detail")).toContainText("高低区间");
+
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.has("run") &&
+      url.searchParams.get("day") === "2024-01-02" &&
+      url.searchParams.has("event"),
+  );
+  const deepLink = new URL(page.url());
+  await page.context().clearCookies({ name: "bt_session" });
+  await page.goto(deepLink.href);
+  const login = page.getByRole("link", { name: "使用 YPASS 登录" });
+  await expect(login).toHaveAttribute(
+    "href",
+    `/api/auth/login?next=${encodeURIComponent(deepLink.pathname + deepLink.search)}`,
+  );
+  await login.click();
+  await expect(page).toHaveURL(deepLink.href);
+  await expect(page.getByLabel("交易日")).toHaveValue("2024-01-02");
+  await expect(page.getByTestId("review-chart")).toHaveAttribute(
+    "data-selected-order",
+    deepLink.searchParams.get("event") ?? "",
+  );
+  await page.getByRole("button", { name: "以此为模板" }).first().click();
+  await expect(page.getByRole("status").first()).toContainText("模板");
+
   const before = Number(
     await page.getByTestId("review-chart").getAttribute("data-visible-bars"),
   );
@@ -108,9 +142,6 @@ test("setup, review, playback, overlay, and export", async ({ page }) => {
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/^backtest-.*-result\.json$/);
   await expect(page.getByText("页面指标与导出结果一致")).toBeVisible();
-  // Use template and rerun controls from history table
-  await page.getByRole("button", { name: "以此为模板" }).first().click();
-  await expect(page.getByRole("status").first()).toContainText("模板");
   await page.screenshot({
     path: process.env.WORKBENCH_SHOT ?? "test-results/workbench.png",
     fullPage: true,
