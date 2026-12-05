@@ -40,6 +40,119 @@ export function lockedPeriod(strategyId: StrategyId, period: Period): Period {
   return strategyId === "intraday_t" ? "5m" : period;
 }
 
+export function normalizeUsSymbol(raw: string): string {
+  const cleaned = raw.trim().toUpperCase();
+  if (!cleaned) return "";
+  return cleaned.startsWith("US.") ? cleaned : `US.${cleaned}`;
+}
+
+export function strategyDisplayName(
+  strategyId: string | null | undefined,
+): string {
+  switch (strategyId) {
+    case "buy_hold":
+      return "买入持有";
+    case "sma_cross":
+      return "双均线交叉";
+    case "intraday_t":
+      return "日内做 T";
+    default:
+      return strategyId || "未知策略";
+  }
+}
+
+export function parseSymbolBatch(raw: string): string[] {
+  return raw
+    .split(/[\s,，;；\n\r]+/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+}
+
+export function calendarSpanDays(start: string, end: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
+    return null;
+  }
+  const s = Date.parse(`${start}T00:00:00Z`);
+  const e = Date.parse(`${end}T00:00:00Z`);
+  if (!Number.isFinite(s) || !Number.isFinite(e) || s > e) return null;
+  return Math.round((e - s) / 86_400_000) + 1;
+}
+
+export type DatePresetKey = "1m" | "3m" | "6m" | "ytd" | "1y" | "3y";
+
+function formatIsoDate(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(date.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function dateRangePreset(
+  preset: DatePresetKey,
+  now: Date = new Date(),
+): { start: string; end: string } {
+  // Default end date to yesterday UTC so intraday/daily bars are closed.
+  const end = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1),
+  );
+  const start = new Date(end.getTime());
+  switch (preset) {
+    case "1m":
+      start.setUTCMonth(start.getUTCMonth() - 1);
+      break;
+    case "3m":
+      start.setUTCMonth(start.getUTCMonth() - 3);
+      break;
+    case "6m":
+      start.setUTCMonth(start.getUTCMonth() - 6);
+      break;
+    case "ytd":
+      start.setUTCMonth(0, 1);
+      break;
+    case "1y":
+      start.setUTCFullYear(start.getUTCFullYear() - 1);
+      break;
+    case "3y":
+      start.setUTCFullYear(start.getUTCFullYear() - 3);
+      break;
+  }
+  return { start: formatIsoDate(start), end: formatIsoDate(end) };
+}
+
+export function presetSummary(
+  strategyId: StrategyId,
+  params: Record<string, number | string>,
+): string {
+  if (strategyId === "sma_cross") {
+    const parts = [`MA ${params.fast ?? 10}/${params.slow ?? 30}`];
+    if (Number(params.allocation_pct ?? 100) !== 100) {
+      parts.push(`仓位 ${params.allocation_pct}%`);
+    }
+    if (Number(params.stop_loss_pct ?? 0) > 0) {
+      parts.push(`止损 ${params.stop_loss_pct}%`);
+    }
+    if (Number(params.take_profit_pct ?? 0) > 0) {
+      parts.push(`止盈 ${params.take_profit_pct}%`);
+    }
+    return parts.join(" · ");
+  }
+  if (strategyId === "intraday_t") {
+    return `底仓 ${params.base_shares ?? 100} · 买-${params.entry_cents ?? 6}¢ / 卖+${params.target_cents ?? 13}¢`;
+  }
+  return "首根开盘全仓持有";
+}
+
+export function suggestPresetName(input: SetupInput): string {
+  if (input.label?.trim()) return input.label.trim();
+  if (input.strategyId === "sma_cross") {
+    return `双均线 ${input.fast}/${input.slow}`;
+  }
+  if (input.strategyId === "intraday_t") {
+    return `做 T ${input.entryCents}¢/${input.targetCents}¢`;
+  }
+  return "买入持有";
+}
+
 const setupSchema = z
   .object({
     label: z.string().max(48, "任务标签最多 48 个字。").optional(),

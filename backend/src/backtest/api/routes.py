@@ -29,7 +29,18 @@ from backtest.data.csv_import import parse_csv
 from backtest.data.errors import DataError
 from backtest.data.parquet_io import write_bars
 from backtest.data.snapshot import Adjustment, Snapshot
-from backtest.db.models import AuditLog, Job, ResultRecord, Upload, User, Worker
+from backtest.data.symbols import CATALOG_BY_CODE, normalize_us_symbol, search_catalog
+from backtest.db.models import (
+    AuditLog,
+    CoverageSegment,
+    Job,
+    ResultRecord,
+    SavedStrategy,
+    Upload,
+    User,
+    UserSymbol,
+    Worker,
+)
 from backtest.db.models import Session as SessionRow
 from backtest.db.session import session_scope
 from backtest.ids import new_id
@@ -72,6 +83,24 @@ class JobIn(BaseModel):
     start: date
     end: date
     capital: Annotated[float, Field(ge=1, le=1_000_000_000)]
+    fee_bps: Annotated[float, Field(ge=0, le=100)] = 1
+    slippage_bps: Annotated[float, Field(ge=0, le=100)] = 2
+    strategy: dict[str, object]
+
+
+class WatchlistImportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbols: Annotated[list[str], Field(min_length=1, max_length=50)]
+
+
+class SavedStrategyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, Field(min_length=1, max_length=48)]
+    description: Annotated[str | None, Field(max_length=200)] = None
+    period: Literal["1d", "5m"]
+    capital: Annotated[float, Field(ge=1, le=1_000_000_000)] = 25000
     fee_bps: Annotated[float, Field(ge=0, le=100)] = 1
     slippage_bps: Annotated[float, Field(ge=0, le=100)] = 2
     strategy: dict[str, object]
@@ -331,6 +360,377 @@ def me(request: Request) -> dict[str, str | None]:
 def strategies(request: Request) -> list[dict[str, object]]:
     principal(request)
     return strategy_catalog()
+
+
+def _public_saved_strategy(row: SavedStrategy) -> dict[str, object]:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "description": row.description,
+        "strategy_id": row.strategy_id,
+        "params": json.loads(row.params_json),
+        "period": row.period,
+        "capital": row.capital,
+        "fee_bps": row.fee_bps,
+        "slippage_bps": row.slippage_bps,
+        "created_at": isoformat(row.created_at),
+        "updated_at": isoformat(row.updated_at),
+    }
+
+
+def _validate_saved_strategy(body: SavedStrategyIn) -> tuple[RunConfig, str]:
+    name = body.name.strip()
+    if not name:
+        raise ApiError(422, "VALIDATION_ERROR", "请输入策略名称。", {"field": "name"})
+    try:
+        config = RunConfig.model_validate(
+            {
+                "start": date(2024, 1, 2),
+                "end": date(2024, 1, 3),
+                "capital": float(body.capital),
+                "fee_bps": float(body.fee_bps),
+                "slippage_bps": float(body.slippage_bps),
+                "label": name,
+                "strategy": body.strategy,
+            }
+        )
+    except ValidationError as error:
+        message = "策略参数无效。"
+        field = "strategy"
+        if error.errors():
+            message = str(error.errors()[0].get("msg") or message)
+            loc = error.errors()[0].get("loc") or ()
+            field = ".".join(str(item) for item in loc)
+        raise ApiError(422, "VALIDATION_ERROR", message, {"field": field}) from error
+    if isinstance(config.strategy, IntradayT) and body.period != "5m":
+        raise ApiError(
+            422, "VALIDATION_ERROR", "日内做 T 需要 5 分钟行情。", {"field": "period"}
+        )
+    return config, name
+
+
+@router.get("/api/saved-strategies", operation_id="listSavedStrategies")
+def list_saved_strategies(request: Request) -> dict[str, object]:
+    user = principal(request)
+    with session_scope(_factory(request)) as session:
+        rows = session.scalars(
+            select(SavedStrategy)
+            .where(SavedStrategy.owner_id == user.id)
+            .order_by(SavedStrategy.updated_at.desc(), SavedStrategy.id.desc())
+        ).all()
+        return {"items": [_public_saved_strategy(row) for row in rows]}
+
+
+@router.post(
+    "/api/saved-strategies", status_code=201, operation_id="createSavedStrategy"
+)
+def create_saved_strategy(body: SavedStrategyIn, request: Request) -> dict[str, object]:
+    user = principal(request)
+    config, name = _validate_saved_strategy(body)
+    now = utcnow()
+    preset_id = new_id()
+    params_dump = config.strategy.params.model_dump(mode="json")
+    with session_scope(_factory(request)) as session:
+        count = session.scalar(
+            select(func.count())
+            .select_from(SavedStrategy)
+            .where(SavedStrategy.owner_id == user.id)
+        )
+        if int(count or 0) >= 100:
+            raise ApiError(429, "QUEUE_FULL", "保存的策略数量已达上限（100 个）。")
+        row = SavedStrategy(
+            id=preset_id,
+            owner_id=user.id,
+            name=name,
+            description=body.description.strip() if body.description else None,
+            strategy_id=config.strategy.id,
+            params_json=json.dumps(params_dump, ensure_ascii=False),
+            period=body.period,
+            capital=config.capital,
+            fee_bps=config.fee_bps,
+            slippage_bps=config.slippage_bps,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(row)
+        audit(
+            session,
+            user.id,
+            "strategy_save",
+            preset_id,
+            {"strategy_id": config.strategy.id, "name": name},
+            _client_ip(request),
+        )
+        return _public_saved_strategy(row)
+
+
+@router.put("/api/saved-strategies/{preset_id}", operation_id="updateSavedStrategy")
+def update_saved_strategy(
+    preset_id: str, body: SavedStrategyIn, request: Request
+) -> dict[str, object]:
+    user = principal(request)
+    config, name = _validate_saved_strategy(body)
+    params_dump = config.strategy.params.model_dump(mode="json")
+    with session_scope(_factory(request)) as session:
+        row = session.get(SavedStrategy, preset_id)
+        if row is None or row.owner_id != user.id:
+            raise ApiError(404, "NOT_FOUND", "找不到该已保存策略。")
+        row.name = name
+        row.description = body.description.strip() if body.description else None
+        row.strategy_id = config.strategy.id
+        row.params_json = json.dumps(params_dump, ensure_ascii=False)
+        row.period = body.period
+        row.capital = config.capital
+        row.fee_bps = config.fee_bps
+        row.slippage_bps = config.slippage_bps
+        row.updated_at = utcnow()
+        audit(
+            session,
+            user.id,
+            "strategy_update",
+            preset_id,
+            {"strategy_id": config.strategy.id, "name": name},
+            _client_ip(request),
+        )
+        return _public_saved_strategy(row)
+
+
+@router.delete("/api/saved-strategies/{preset_id}", operation_id="deleteSavedStrategy")
+def delete_saved_strategy(preset_id: str, request: Request) -> dict[str, bool]:
+    user = principal(request)
+    with session_scope(_factory(request)) as session:
+        row = session.get(SavedStrategy, preset_id)
+        if row is None or row.owner_id != user.id:
+            raise ApiError(404, "NOT_FOUND", "找不到该已保存策略。")
+        session.delete(row)
+        audit(session, user.id, "strategy_delete", preset_id, None, _client_ip(request))
+    return {"deleted": True}
+
+
+def _opend_online(session: Session) -> bool:
+    worker = session.scalar(
+        select(Worker).order_by(Worker.heartbeat_at.desc()).limit(1)
+    )
+    return bool(
+        worker is not None
+        and worker.opend_status == "ok"
+        and worker.opend_checked_at is not None
+        and utcnow() - worker.opend_checked_at <= timedelta(seconds=60)
+    )
+
+
+def _public_watchlist_item(row: UserSymbol) -> dict[str, object]:
+    return {
+        "id": row.id,
+        "code": row.code,
+        "name": row.name,
+        "stock_type": row.stock_type,
+        "listing_date": row.listing_date,
+        "created_at": isoformat(row.created_at),
+    }
+
+
+@router.get("/api/symbols", operation_id="searchSymbols")
+def search_symbols(request: Request, q: str = "", limit: int = 20) -> dict[str, object]:
+    user = principal(request)
+    limit = min(max(limit, 1), 50)
+    query = q.strip()
+    needle = query.lower()
+    bare = needle.removeprefix("us.")
+    items: list[dict[str, object]] = []
+    seen: set[str] = set()
+    with session_scope(_factory(request)) as session:
+        owned_rows = session.scalars(
+            select(UserSymbol)
+            .where(UserSymbol.owner_id == user.id)
+            .order_by(UserSymbol.created_at.desc())
+        ).all()
+        owned_codes = {row.code for row in owned_rows}
+        for row in owned_rows:
+            if not needle or (
+                bare in row.code.lower()
+                or needle in row.code.lower()
+                or needle in row.name.lower()
+            ):
+                items.append(
+                    {
+                        "code": row.code,
+                        "name": row.name,
+                        "stock_type": row.stock_type,
+                        "listing_date": row.listing_date,
+                        "imported": True,
+                        "source": "watchlist",
+                    }
+                )
+                seen.add(row.code)
+        cached_codes = session.scalars(select(CoverageSegment.symbol).distinct()).all()
+    for entry in search_catalog(query, limit=limit):
+        if entry.code in seen:
+            continue
+        items.append(
+            {
+                "code": entry.code,
+                "name": entry.name,
+                "stock_type": entry.stock_type,
+                "listing_date": None,
+                "imported": entry.code in owned_codes,
+                "source": "catalog",
+            }
+        )
+        seen.add(entry.code)
+    for code in cached_codes:
+        if code in seen:
+            continue
+        if not needle or bare in code.lower() or needle in code.lower():
+            items.append(
+                {
+                    "code": code,
+                    "name": code,
+                    "stock_type": "STOCK",
+                    "listing_date": None,
+                    "imported": code in owned_codes,
+                    "source": "cache",
+                }
+            )
+            seen.add(code)
+    normalized = normalize_us_symbol(query)
+    if normalized and _SYMBOL.fullmatch(normalized) and normalized not in seen:
+        items.insert(
+            0,
+            {
+                "code": normalized,
+                "name": normalized,
+                "stock_type": "STOCK",
+                "listing_date": None,
+                "imported": normalized in owned_codes,
+                "source": "custom",
+            },
+        )
+    return {"items": items[:limit]}
+
+
+@router.get("/api/watchlist", operation_id="listWatchlist")
+def list_watchlist(request: Request) -> dict[str, object]:
+    user = principal(request)
+    with session_scope(_factory(request)) as session:
+        rows = session.scalars(
+            select(UserSymbol)
+            .where(UserSymbol.owner_id == user.id)
+            .order_by(UserSymbol.created_at.desc(), UserSymbol.code.asc())
+        ).all()
+        return {"items": [_public_watchlist_item(row) for row in rows]}
+
+
+@router.post("/api/watchlist", status_code=201, operation_id="importWatchlist")
+def import_watchlist(body: WatchlistImportIn, request: Request) -> dict[str, object]:
+    user = principal(request)
+    normalized_codes: list[str] = []
+    invalid: list[str] = []
+    seen_input: set[str] = set()
+    for raw in body.symbols:
+        code = normalize_us_symbol(raw)
+        if not code:
+            continue
+        if _SYMBOL.fullmatch(code) is None:
+            invalid.append(raw.strip())
+            continue
+        if code not in seen_input:
+            seen_input.add(code)
+            normalized_codes.append(code)
+    if not normalized_codes:
+        raise ApiError(
+            422,
+            "VALIDATION_ERROR",
+            "请输入有效的美股代码，例如 SPY、AAPL 或 US.NVDA。",
+            {"field": "symbols"},
+        )
+    imported: list[str] = []
+    skipped: list[str] = []
+    with session_scope(_factory(request)) as session:
+        existing = {
+            row.code
+            for row in session.scalars(
+                select(UserSymbol).where(UserSymbol.owner_id == user.id)
+            ).all()
+        }
+        opend_ok = _opend_online(session)
+        now = utcnow()
+        for code in normalized_codes:
+            if code in existing:
+                skipped.append(code)
+                continue
+            catalog_entry = CATALOG_BY_CODE.get(code)
+            name = catalog_entry.name if catalog_entry else code
+            stock_type = catalog_entry.stock_type if catalog_entry else "STOCK"
+            listing_date: str | None = None
+            if catalog_entry is None and opend_ok:
+                try:
+                    info = request.app.state.quote_client.symbol(code)
+                    name = info.name
+                    stock_type = info.stock_type
+                    listing_date = info.listing_date
+                except DataError:
+                    logger.info(
+                        "Watchlist import fallback for %s (OpenD lookup failed)", code
+                    )
+            session.add(
+                UserSymbol(
+                    id=new_id(),
+                    owner_id=user.id,
+                    code=code,
+                    name=name,
+                    stock_type=stock_type,
+                    listing_date=listing_date,
+                    created_at=now,
+                )
+            )
+            existing.add(code)
+            imported.append(code)
+        if imported:
+            audit(
+                session,
+                user.id,
+                "watchlist_import",
+                None,
+                {"codes": imported},
+                _client_ip(request),
+            )
+        rows = session.scalars(
+            select(UserSymbol)
+            .where(UserSymbol.owner_id == user.id)
+            .order_by(UserSymbol.created_at.desc(), UserSymbol.code.asc())
+        ).all()
+        items = [_public_watchlist_item(row) for row in rows]
+    return {
+        "imported": imported,
+        "skipped": skipped,
+        "invalid": invalid,
+        "items": items,
+    }
+
+
+@router.delete("/api/watchlist/{code}", operation_id="deleteWatchlistSymbol")
+def delete_watchlist_symbol(code: str, request: Request) -> dict[str, bool]:
+    user = principal(request)
+    normalized = normalize_us_symbol(code)
+    with session_scope(_factory(request)) as session:
+        row = session.scalar(
+            select(UserSymbol).where(
+                UserSymbol.owner_id == user.id, UserSymbol.code == normalized
+            )
+        )
+        if row is None:
+            raise ApiError(404, "NOT_FOUND", "自选标的不存在。")
+        session.delete(row)
+        audit(
+            session,
+            user.id,
+            "watchlist_delete",
+            normalized,
+            None,
+            _client_ip(request),
+        )
+    return {"deleted": True}
 
 
 @router.get("/api/symbols/{code}", operation_id="getSymbol")

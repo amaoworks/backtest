@@ -148,3 +148,70 @@ test("setup, review, playback, overlay, and export", async ({ page }) => {
   });
   expect(errors).toEqual([]);
 });
+
+test("symbol search, batch import, and saved strategies persist across reloads", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await page.goto("/");
+  await page.getByRole("link", { name: "使用 YPASS 登录" }).click();
+  await expect(page.getByRole("button", { name: "运行回测" })).toBeVisible();
+
+  // Search by Chinese alias and import from dropdown
+  const symbolInput = page.getByLabel("代码");
+  await symbolInput.click();
+  await symbolInput.fill("英伟达");
+  const option = page.getByRole("option", { name: /US\.NVDA/ });
+  await expect(option).toBeVisible();
+  await option.getByRole("button", { name: "导入" }).click();
+  await expect(page.getByLabel("已导入标的")).toContainText("NVDA");
+
+  // Batch import multiple bare tickers
+  await page.getByRole("button", { name: "+ 导入标的" }).click();
+  await page.getByLabel("批量导入标的").fill("SPY, QQQ\nTSLA");
+  await page.getByRole("button", { name: "确认导入" }).click();
+  await expect(page.getByLabel("已导入标的")).toContainText("QQQ");
+  await expect(page.getByLabel("已导入标的")).toContainText("TSLA");
+
+  // Click a watchlist chip to select it
+  await page
+    .getByLabel("已导入标的")
+    .getByRole("button", { name: "QQQ", exact: true })
+    .click();
+  await expect(symbolInput).toHaveValue("US.QQQ");
+
+  // Configure and save a strategy preset
+  await page.getByLabel("策略").selectOption("sma_cross");
+  await page.getByLabel("短均线").fill("8");
+  await page.getByLabel("长均线").fill("21");
+  await page.getByLabel("止损（%，0 关闭）").fill("5");
+  await page.getByRole("button", { name: "保存当前策略" }).click();
+  await page.getByLabel("策略方案名称").fill("纳指双均线 8/21");
+  await page.getByLabel("策略备注").fill("带 5% 止损");
+  await page.getByRole("button", { name: "另存为新策略" }).click();
+  await expect(page.getByLabel("已保存方案列表")).toContainText(
+    "纳指双均线 8/21",
+  );
+
+  // Reload and apply saved strategy
+  await page.reload();
+  await expect(page.getByLabel("已保存方案列表")).toContainText(
+    "纳指双均线 8/21",
+  );
+  await page.getByRole("button", { name: /^纳指双均线 8\/21/ }).click();
+  await expect(page.getByLabel("策略")).toHaveValue("sma_cross");
+  await expect(page.getByLabel("短均线")).toHaveValue("8");
+  await expect(page.getByLabel("长均线")).toHaveValue("21");
+  await expect(page.getByLabel("止损（%，0 关闭）")).toHaveValue("5");
+
+  await page.screenshot({
+    path: "test-results/workbench-features.png",
+    fullPage: true,
+  });
+
+  // Delete saved strategy
+  await page.getByRole("button", { name: "删除方案 纳指双均线 8/21" }).click();
+  await expect(page.getByLabel("已保存方案列表")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

@@ -27,9 +27,12 @@ import type {
   DayPayload,
   JobView,
   OverviewDay,
+  SavedStrategyItem,
   StrategySchema,
   SummaryDocument,
   UploadItem,
+  WatchlistImportResponse,
+  WatchlistItem,
 } from "./types";
 
 const initialSetup: SetupInput = {
@@ -68,6 +71,7 @@ export function Workbench() {
   const initialEvent = searchParams.get("event");
 
   const [form, setForm] = useState<SetupInput>(initialSetup);
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(initialRun);
   const [clearedSelection, setClearedSelection] = useState(false);
   const [message, setMessage] = useState("");
@@ -107,6 +111,18 @@ export function Workbench() {
     queryFn: () => api<StrategySchema[]>("/api/strategies"),
     enabled: me.isSuccess,
     staleTime: Infinity,
+  });
+
+  const savedStrategies = useQuery({
+    queryKey: ["saved-strategies"],
+    queryFn: () => api<{ items: SavedStrategyItem[] }>("/api/saved-strategies"),
+    enabled: me.isSuccess,
+  });
+
+  const watchlist = useQuery({
+    queryKey: ["watchlist"],
+    queryFn: () => api<{ items: WatchlistItem[] }>("/api/watchlist"),
+    enabled: me.isSuccess,
   });
 
   const uploads = useQuery({
@@ -319,6 +335,11 @@ export function Workbench() {
     [activeDay, overview.data],
   );
 
+  const overviewDays = overview.data ?? [];
+  const activeDayIndex = overviewDays.findIndex(
+    (item) => item.date === activeDay,
+  );
+
   function handleSelectDay(nextDay: string) {
     setDay(nextDay);
     setSelected(null);
@@ -410,6 +431,120 @@ export function Workbench() {
       }
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function importSymbols(codes: string[]) {
+    try {
+      const res = await api<WatchlistImportResponse>("/api/watchlist", {
+        method: "POST",
+        body: JSON.stringify({ symbols: codes }),
+      });
+      await queryClient.invalidateQueries({ queryKey: ["watchlist"] });
+      await queryClient.invalidateQueries({ queryKey: ["symbol-search"] });
+      if (res.imported.length > 0) {
+        setForm((current) => ({ ...current, symbol: res.imported[0] }));
+      }
+      const parts: string[] = [];
+      if (res.imported.length > 0)
+        parts.push(`已导入 ${res.imported.length} 个标的`);
+      if (res.skipped.length > 0)
+        parts.push(`跳过 ${res.skipped.length} 个重复`);
+      if (res.invalid.length > 0)
+        parts.push(`忽略无效代码：${res.invalid.join(", ")}`);
+      setMessage(parts.join("，") || "标的已在自选列表中");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "导入标的失败");
+    }
+  }
+
+  async function deleteSymbol(code: string) {
+    try {
+      await api(`/api/watchlist/${encodeURIComponent(code)}`, {
+        method: "DELETE",
+      });
+      await queryClient.invalidateQueries({ queryKey: ["watchlist"] });
+      await queryClient.invalidateQueries({ queryKey: ["symbol-search"] });
+      setMessage(`已移除标的 ${code}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "移除标的失败");
+    }
+  }
+
+  async function saveStrategy(name: string, description: string) {
+    try {
+      const created = await api<SavedStrategyItem>("/api/saved-strategies", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          description: description || null,
+          period,
+          capital: form.capital,
+          fee_bps: form.feeBps,
+          slippage_bps: form.slippageBps,
+          strategy: { id: form.strategyId, params: strategyParams(form) },
+        }),
+      });
+      setActivePresetId(created.id);
+      setMessage(`已保存策略「${created.name}」`);
+      await queryClient.invalidateQueries({ queryKey: ["saved-strategies"] });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "保存策略失败");
+    }
+  }
+
+  async function updateStrategy(id: string, name: string, description: string) {
+    try {
+      const updated = await api<SavedStrategyItem>(
+        `/api/saved-strategies/${id}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            name,
+            description: description || null,
+            period,
+            capital: form.capital,
+            fee_bps: form.feeBps,
+            slippage_bps: form.slippageBps,
+            strategy: { id: form.strategyId, params: strategyParams(form) },
+          }),
+        },
+      );
+      setActivePresetId(updated.id);
+      setMessage(`已更新策略「${updated.name}」`);
+      await queryClient.invalidateQueries({ queryKey: ["saved-strategies"] });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "更新策略失败");
+    }
+  }
+
+  function applyStrategy(preset: SavedStrategyItem) {
+    setForm((current) =>
+      setupFromJobConfig(
+        current,
+        {
+          data: { period: preset.period },
+          capital: preset.capital,
+          fee_bps: preset.fee_bps,
+          slippage_bps: preset.slippage_bps,
+          strategy: { id: preset.strategy_id, params: preset.params },
+        },
+        preset.name,
+      ),
+    );
+    setActivePresetId(preset.id);
+    setFieldError(null);
+    setMessage(`已载入策略「${preset.name}」`);
+  }
+
+  async function deleteStrategy(id: string) {
+    try {
+      await api(`/api/saved-strategies/${id}`, { method: "DELETE" });
+      if (activePresetId === id) setActivePresetId(null);
+      setMessage("已删除保存的策略");
+      await queryClient.invalidateQueries({ queryKey: ["saved-strategies"] });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "删除策略失败");
     }
   }
 
@@ -538,6 +673,10 @@ export function Workbench() {
     }
   }
 
+  const healthData = health.data;
+  const workerOk = healthData?.worker.status === "ok";
+  const opendOk = healthData?.opend.status === "ok";
+
   return (
     <>
       <header>
@@ -549,6 +688,24 @@ export function Workbench() {
               <i />
             </span>
             <strong>回测工作台</strong>
+            {healthData ? (
+              <div className="sys-badges" aria-label="系统状态">
+                <span
+                  className={`sys-badge ${opendOk ? "ok" : "warn"}`}
+                  title={healthData.opend.detail ?? "富途 OpenD 已连接"}
+                >
+                  <i className="dot" />
+                  OpenD {opendOk ? "在线" : "离线"}
+                </span>
+                <span
+                  className={`sys-badge ${workerOk ? "ok" : "warn"}`}
+                  title={healthData.worker.detail ?? "Worker 运行正常"}
+                >
+                  <i className="dot" />
+                  Worker {workerOk ? "正常" : "离线"}
+                </span>
+              </div>
+            ) : null}
           </div>
           <div className="user-bar">
             <span className="muted">
@@ -557,11 +714,17 @@ export function Workbench() {
             <button
               type="button"
               onClick={async () => {
-                const body = await api<{ redirect: string }>(
-                  "/api/auth/logout",
-                  { method: "POST" },
-                );
-                window.location.href = body.redirect;
+                try {
+                  const body = await api<{ redirect: string }>(
+                    "/api/auth/logout",
+                    { method: "POST" },
+                  );
+                  window.location.href = body.redirect;
+                } catch (error) {
+                  setMessage(
+                    error instanceof Error ? error.message : "退出失败",
+                  );
+                }
               }}
             >
               退出
@@ -579,6 +742,9 @@ export function Workbench() {
               setFieldError(null);
             }}
             strategies={strategies.data ?? []}
+            savedStrategies={savedStrategies.data?.items ?? []}
+            activePresetId={activePresetId}
+            watchlist={watchlist.data?.items ?? []}
             uploads={uploads.data?.items ?? []}
             health={health.data}
             job={job.data}
@@ -588,11 +754,27 @@ export function Workbench() {
             onSubmit={() => void submit()}
             onUpload={(file, meta) => void uploadFile(file, meta)}
             onDeleteUpload={(id) => void deleteUpload(id)}
+            onImportSymbols={importSymbols}
+            onDeleteSymbol={deleteSymbol}
+            onSaveStrategy={saveStrategy}
+            onUpdateStrategy={updateStrategy}
+            onApplyStrategy={applyStrategy}
+            onDeleteStrategy={deleteStrategy}
             onCancelJob={(id) => void cancelJob(id)}
             onRerunJob={(id) => void rerunJob(id)}
           />
 
           <section className="main">
+            {!jobId && historyItems.length === 0 ? (
+              <section className="panel empty-hero">
+                <h2>开始你的第一次回测</h2>
+                <p className="muted">
+                  在左侧搜索并导入美股 / ETF 标的（或切换至「我的上传」导入
+                  CSV），选择并保存策略参数后，点击「运行回测」即可查看收益曲线、逐日复盘与成交详情。
+                </p>
+              </section>
+            ) : null}
+
             <MetricsBar summaryDoc={summary.data} />
 
             <section className="panel" aria-labelledby="overview-title">
@@ -659,7 +841,7 @@ export function Workbench() {
               ) : null}
 
               <OverviewChart
-                days={overview.data ?? []}
+                days={overviewDays}
                 mode={mode}
                 selectedDay={activeDay}
                 reference={referenceSeries}
@@ -667,20 +849,56 @@ export function Workbench() {
               />
 
               <div className="day-controls">
-                <label className="inline-label">
-                  交易日
-                  <select
-                    aria-label="交易日"
-                    value={activeDay ?? ""}
-                    onChange={(event) => handleSelectDay(event.target.value)}
+                <div className="toolbar">
+                  <button
+                    type="button"
+                    className="btn-small"
+                    aria-label="前一日"
+                    title="上一交易日"
+                    disabled={activeDayIndex <= 0}
+                    onClick={() => {
+                      if (activeDayIndex > 0) {
+                        handleSelectDay(overviewDays[activeDayIndex - 1].date);
+                      }
+                    }}
                   >
-                    {(overview.data ?? []).map((item) => (
-                      <option key={item.date} value={item.date}>
-                        {item.date}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    ◀
+                  </button>
+                  <label className="inline-label">
+                    交易日
+                    <select
+                      aria-label="交易日"
+                      value={activeDay ?? ""}
+                      onChange={(event) => handleSelectDay(event.target.value)}
+                    >
+                      {overviewDays.map((item) => (
+                        <option key={item.date} value={item.date}>
+                          {item.date}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-small"
+                    aria-label="后一日"
+                    title="下一交易日"
+                    disabled={
+                      activeDayIndex < 0 ||
+                      activeDayIndex >= overviewDays.length - 1
+                    }
+                    onClick={() => {
+                      if (
+                        activeDayIndex >= 0 &&
+                        activeDayIndex < overviewDays.length - 1
+                      ) {
+                        handleSelectDay(overviewDays[activeDayIndex + 1].date);
+                      }
+                    }}
+                  >
+                    ▶
+                  </button>
+                </div>
                 <div className="toolbar">
                   <button
                     type="button"
@@ -735,6 +953,7 @@ export function Workbench() {
                 setForm((current) =>
                   setupFromJobConfig(current, item.config, item.label),
                 );
+                setActivePresetId(null);
                 setMessage("已载入该任务参数作为模板");
               }}
               onRerun={(id) => void rerunJob(id)}

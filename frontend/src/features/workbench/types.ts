@@ -156,6 +156,45 @@ export interface SymbolInfo {
   listing_date: string | null;
 }
 
+export interface SymbolSearchItem {
+  code: string;
+  name: string;
+  stock_type: string;
+  listing_date: string | null;
+  imported: boolean;
+  source: "watchlist" | "catalog" | "cache" | "custom";
+}
+
+export interface WatchlistItem {
+  id: string;
+  code: string;
+  name: string;
+  stock_type: string;
+  listing_date: string | null;
+  created_at: string | null;
+}
+
+export interface WatchlistImportResponse {
+  imported: string[];
+  skipped: string[];
+  invalid: string[];
+  items: WatchlistItem[];
+}
+
+export interface SavedStrategyItem {
+  id: string;
+  name: string;
+  description: string | null;
+  strategy_id: "buy_hold" | "sma_cross" | "intraday_t";
+  params: Record<string, number | string>;
+  period: "1d" | "5m";
+  capital: number;
+  fee_bps: number;
+  slippage_bps: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
 export interface CompareResponse {
   overlay: boolean;
   delta_overlay: boolean;

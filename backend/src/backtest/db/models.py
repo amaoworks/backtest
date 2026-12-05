@@ -155,3 +155,36 @@ class AuditLog(Base):
     detail_json: Mapped[str | None]
     ip: Mapped[str | None]
     created_at: Mapped[datetime]
+
+
+class UserSymbol(Base):
+    __tablename__ = "user_symbols"
+    __table_args__ = (UniqueConstraint("owner_id", "code"),)
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    code: Mapped[str]
+    name: Mapped[str]
+    stock_type: Mapped[str] = mapped_column(default="STOCK")
+    listing_date: Mapped[str | None]
+    created_at: Mapped[datetime]
+
+
+class SavedStrategy(Base):
+    __tablename__ = "saved_strategies"
+    __table_args__ = (
+        Index("saved_strategies_owner_updated", "owner_id", "updated_at"),
+    )
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str]
+    description: Mapped[str | None]
+    strategy_id: Mapped[str]
+    params_json: Mapped[str] = mapped_column(Text)
+    period: Mapped[str]
+    capital: Mapped[float]
+    fee_bps: Mapped[float]
+    slippage_bps: Mapped[float]
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]

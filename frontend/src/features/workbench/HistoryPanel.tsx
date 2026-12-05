@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { overlayCompatibility, type CompareSide } from "../../lib/compare";
+import { strategyDisplayName } from "../../lib/form";
 import {
   drawdownPercent,
   formatDateTimeEt,
@@ -51,7 +52,28 @@ export function HistoryPanel({
   onLoadMore: () => void;
 }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "succeeded" | "failed"
+  >("all");
   const referenceJob = items.find((item) => item.id === referenceId);
+
+  const visibleItems = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return items.filter((item) => {
+      if (statusFilter !== "all" && item.status !== statusFilter) return false;
+      if (!needle) return true;
+      const hay = [
+        item.label ?? "",
+        item.symbol ?? "",
+        item.strategy ?? "",
+        strategyDisplayName(item.strategy),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(needle);
+    });
+  }, [items, query, statusFilter]);
 
   return (
     <section className="panel" aria-labelledby="history-title">
@@ -62,6 +84,43 @@ export function HistoryPanel({
             相同行情版本、区间与初始资金的结果可叠加对比；所有时间均为美东时间（ET）。
           </p>
         </div>
+        {items.length > 0 ? (
+          <div className="history-filters">
+            <input
+              aria-label="筛选历史回测"
+              className="history-search"
+              placeholder="筛选标签 / 标的 / 策略"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <div className="toolbar" role="group" aria-label="历史状态筛选">
+              <button
+                type="button"
+                className="btn-small"
+                aria-pressed={statusFilter === "all"}
+                onClick={() => setStatusFilter("all")}
+              >
+                全部
+              </button>
+              <button
+                type="button"
+                className="btn-small"
+                aria-pressed={statusFilter === "succeeded"}
+                onClick={() => setStatusFilter("succeeded")}
+              >
+                已完成
+              </button>
+              <button
+                type="button"
+                className="btn-small"
+                aria-pressed={statusFilter === "failed"}
+                onClick={() => setStatusFilter("failed")}
+              >
+                失败
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {referenceJob?.summary && currentNetPnl !== null ? (
@@ -70,7 +129,9 @@ export function HistoryPanel({
           <strong className={`num ${tone(currentNetPnl)}`}>
             {signedMoney(currentNetPnl)}
           </strong>{" "}
-          · #参考（{referenceJob.label || referenceJob.strategy}）{" "}
+          · #参考（
+          {referenceJob.label ||
+            strategyDisplayName(referenceJob.strategy)}）{" "}
           <strong className={`num ${tone(referenceJob.summary.netPnl)}`}>
             {signedMoney(referenceJob.summary.netPnl)}
           </strong>{" "}
@@ -102,14 +163,16 @@ export function HistoryPanel({
             </tr>
           </thead>
           <tbody>
-            {items.length === 0 ? (
+            {visibleItems.length === 0 ? (
               <tr>
                 <td colSpan={10} className="muted">
-                  暂无历史回测记录。
+                  {items.length === 0
+                    ? "暂无历史回测记录。"
+                    : "没有匹配筛选条件的历史记录。"}
                 </td>
               </tr>
             ) : (
-              items.map((item) => {
+              visibleItems.map((item) => {
                 const isCurrent = item.id === currentJobId;
                 const isReference = item.id === referenceId;
                 const decision =
@@ -129,6 +192,7 @@ export function HistoryPanel({
                       };
                 const isRunning =
                   item.status === "queued" || item.status === "running";
+                const stratName = strategyDisplayName(item.strategy);
 
                 return (
                   <tr
@@ -137,10 +201,10 @@ export function HistoryPanel({
                   >
                     <td>
                       <span className="run-name">
-                        {item.label || item.strategy}
+                        {item.label || stratName}
                       </span>
                       {item.label && item.strategy ? (
-                        <small className="muted"> · {item.strategy}</small>
+                        <small className="muted"> · {stratName}</small>
                       ) : null}
                     </td>
                     <td>
@@ -149,7 +213,11 @@ export function HistoryPanel({
                     <td className="num">
                       {item.start_date} ~ {item.end_date}
                     </td>
-                    <td>{statusLabels[item.status] ?? item.status}</td>
+                    <td>
+                      <span className={`status-pill status-${item.status}`}>
+                        {statusLabels[item.status] ?? item.status}
+                      </span>
+                    </td>
                     <td
                       className={`num ${item.summary ? tone(item.summary.netPnl) : ""}`}
                     >

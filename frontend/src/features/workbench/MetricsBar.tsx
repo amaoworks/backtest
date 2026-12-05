@@ -16,6 +16,7 @@ export function MetricsBar({
   const metrics = summaryDoc?.summary;
   const warnings = summaryDoc?.meta?.warnings ?? [];
   const dataMeta = summaryDoc?.meta?.data;
+  const engineMeta = summaryDoc?.meta?.engine;
 
   return (
     <section className="metrics-wrap" aria-label="回测指标">
@@ -60,13 +61,23 @@ export function MetricsBar({
             {metrics ? `${metrics.closed} / ${percent(metrics.winRate)}` : "—"}
           </strong>
           <small>
-            峰值持股 {metrics ? `${shares(metrics.maxPosition)} 股` : "—"}
+            {metrics
+              ? `盈利 ${metrics.wins} 笔 · 峰值持股 ${shares(metrics.maxPosition)} 股`
+              : "峰值持股 —"}
           </small>
         </article>
       </div>
 
       {metrics ? (
         <div className="meta-strip" data-testid="metrics-meta">
+          {metrics.realizedPnl !== undefined ? (
+            <span>
+              已实现盈亏{" "}
+              <b className={`num ${tone(metrics.realizedPnl)}`}>
+                {signedMoney(metrics.realizedPnl)}
+              </b>
+            </span>
+          ) : null}
           <span>
             总费用 <b className="num">{money(metrics.totalFees)}</b>
           </span>
@@ -78,6 +89,11 @@ export function MetricsBar({
                 : "空仓（0 股）"}
             </b>
           </span>
+          {engineMeta?.name ? (
+            <span>
+              引擎 <b className="num">{engineMeta.name}</b>
+            </span>
+          ) : null}
           {summaryDoc?.source ? (
             <span>
               数据口径：{summaryDoc.source} · 美东常规时段（RTH）

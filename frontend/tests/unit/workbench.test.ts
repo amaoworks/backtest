@@ -2,9 +2,15 @@ import { expect, it } from "vitest";
 import { overlayCompatibility } from "../../src/lib/compare";
 import { describeJobError } from "../../src/lib/errors";
 import {
+  calendarSpanDays,
+  dateRangePreset,
   lockedPeriod,
   mapBackendField,
+  normalizeUsSymbol,
+  parseSymbolBatch,
+  presetSummary,
   setupFromJobConfig,
+  strategyDisplayName,
   validateSetup,
   type SetupInput,
 } from "../../src/lib/form";
@@ -166,4 +172,28 @@ it("formats signed currency, drawdown percent, and integer shares", () => {
   expect(signedMoney(0.001)).toBe("$0.00");
   expect(drawdownPercent(4.567)).toBe("4.57%");
   expect(shares(12000)).toBe("12,000");
+});
+
+it("normalizes symbols, parses batch imports, and builds date/strategy helpers", () => {
+  expect(normalizeUsSymbol("nvda")).toBe("US.NVDA");
+  expect(normalizeUsSymbol("us.spy")).toBe("US.SPY");
+  expect(parseSymbolBatch("SPY, qqq\nNVDA；AAPL")).toEqual([
+    "SPY",
+    "qqq",
+    "NVDA",
+    "AAPL",
+  ]);
+  expect(calendarSpanDays("2024-01-01", "2024-01-10")).toBe(10);
+  const ytd = dateRangePreset("ytd", new Date("2025-06-15T12:00:00Z"));
+  expect(ytd).toEqual({ start: "2025-01-01", end: "2025-06-14" });
+  expect(strategyDisplayName("sma_cross")).toBe("双均线交叉");
+  expect(
+    presetSummary("sma_cross", {
+      fast: 8,
+      slow: 21,
+      allocation_pct: 80,
+      stop_loss_pct: 5,
+      take_profit_pct: 0,
+    }),
+  ).toBe("MA 8/21 · 仓位 80% · 止损 5%");
 });

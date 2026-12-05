@@ -1,9 +1,23 @@
 import { useState } from "react";
-import { api } from "../../api/client";
 import type { HealthResponse } from "../../api/health";
 import { describeJobError } from "../../lib/errors";
-import { lockedPeriod, validateSetup, type SetupInput } from "../../lib/form";
-import type { JobView, StrategySchema, SymbolInfo, UploadItem } from "./types";
+import {
+  calendarSpanDays,
+  dateRangePreset,
+  lockedPeriod,
+  validateSetup,
+  type DatePresetKey,
+  type SetupInput,
+} from "../../lib/form";
+import { StrategyPresets } from "./StrategyPresets";
+import { SymbolPicker } from "./SymbolPicker";
+import type {
+  JobView,
+  SavedStrategyItem,
+  StrategySchema,
+  UploadItem,
+  WatchlistItem,
+} from "./types";
 
 const paramField: Record<string, keyof SetupInput> = {
   fast: "fast",
@@ -20,12 +34,29 @@ const paramField: Record<string, keyof SetupInput> = {
   fill_rule: "fillRule",
 };
 
-const stages: Record<string, string> = {
-  fetching_data: "取数",
-  validating: "校验",
-  running_engine: "运行",
-  saving: "保存",
-};
+const stageSteps = [
+  { key: "fetching_data", label: "取数" },
+  { key: "validating", label: "校验" },
+  { key: "running_engine", label: "运行" },
+  { key: "saving", label: "保存" },
+] as const;
+
+const stages: Record<string, string> = Object.fromEntries(
+  stageSteps.map((step) => [step.key, step.label]),
+);
+
+const datePresets: {
+  key: DatePresetKey;
+  label: string;
+  dailyOnly?: boolean;
+}[] = [
+  { key: "1m", label: "近1月" },
+  { key: "3m", label: "近3月" },
+  { key: "6m", label: "近6月" },
+  { key: "ytd", label: "今年" },
+  { key: "1y", label: "近1年" },
+  { key: "3y", label: "近3年", dailyOnly: true },
+];
 
 export interface UploadMeta {
   symbol: string;
@@ -38,6 +69,9 @@ export function SetupPanel({
   form,
   onChange,
   strategies,
+  savedStrategies,
+  activePresetId,
+  watchlist,
   uploads,
   health,
   job,
@@ -47,12 +81,21 @@ export function SetupPanel({
   onSubmit,
   onUpload,
   onDeleteUpload,
+  onImportSymbols,
+  onDeleteSymbol,
+  onSaveStrategy,
+  onUpdateStrategy,
+  onApplyStrategy,
+  onDeleteStrategy,
   onCancelJob,
   onRerunJob,
 }: {
   form: SetupInput;
   onChange: (next: SetupInput) => void;
   strategies: StrategySchema[];
+  savedStrategies: SavedStrategyItem[];
+  activePresetId: string | null;
+  watchlist: WatchlistItem[];
   uploads: UploadItem[];
   health: HealthResponse | undefined;
   job: JobView | undefined;
@@ -62,10 +105,20 @@ export function SetupPanel({
   onSubmit: () => void;
   onUpload: (file: File, meta: UploadMeta) => void;
   onDeleteUpload: (uploadId: string) => void;
+  onImportSymbols: (codes: string[]) => Promise<void>;
+  onDeleteSymbol: (code: string) => Promise<void>;
+  onSaveStrategy: (name: string, description: string) => Promise<void>;
+  onUpdateStrategy: (
+    id: string,
+    name: string,
+    description: string,
+  ) => Promise<void>;
+  onApplyStrategy: (preset: SavedStrategyItem) => void;
+  onDeleteStrategy: (id: string) => Promise<void>;
   onCancelJob: (jobId: string) => void;
   onRerunJob: (jobId: string) => void;
 }) {
-  const [symbolNote, setSymbolNote] = useState<string>("");
+  const [dragging, setDragging] = useState(false);
   const [uploadMeta, setUploadMeta] = useState<UploadMeta>({
     symbol: form.symbol || "US.SPY",
     timezone: "America/New_York",
@@ -79,29 +132,13 @@ export function SetupPanel({
   const activeFieldError =
     fieldError ??
     (!check.ok ? { field: check.field, message: check.message } : null);
+  const spanDays = calendarSpanDays(form.start, form.end);
+  const maxDays = period === "5m" ? 366 : 7300;
+  const spanExceeded = spanDays !== null && spanDays > maxDays;
 
   function fieldHint(name: string) {
     if (!activeFieldError || activeFieldError.field !== name) return null;
     return <span className="field-error">{activeFieldError.message}</span>;
-  }
-
-  async function verifySymbol(code: string) {
-    if (!/^US\.[A-Z][A-Z0-9.]{0,15}$/.test(code)) {
-      setSymbolNote("");
-      return;
-    }
-    try {
-      const info = await api<SymbolInfo>(
-        `/api/symbols/${encodeURIComponent(code)}`,
-      );
-      setSymbolNote(
-        `${info.name}（${info.stock_type}${info.listing_date ? ` · 上市 ${info.listing_date}` : ""}）`,
-      );
-    } catch (error) {
-      setSymbolNote(
-        error instanceof Error ? error.message : "暂无法校验富途代码",
-      );
-    }
   }
 
   function statusLine(): string {
@@ -124,16 +161,34 @@ export function SetupPanel({
       ? describeJobError(job.error?.code, job.error?.message, job.id)
       : null;
 
-  const opendDown = health !== undefined && health.opend.status !== "ok";
+  const opendOnline = health?.opend.status === "ok";
+  const opendDown = health !== undefined && !opendOnline;
+  const isBusy =
+    job !== undefined && (job.status === "queued" || job.status === "running");
+  const currentStageIndex = stageSteps.findIndex(
+    (step) => step.key === job?.stage,
+  );
 
   return (
     <aside className="panel side" aria-labelledby="setup-title">
-      <h2 id="setup-title">回测设置</h2>
+      <div className="side-head">
+        <h2 id="setup-title">回测设置</h2>
+        <span className="kbd-hint" title="快捷提交">
+          Ctrl+Enter 运行
+        </span>
+      </div>
 
       {opendDown && form.source === "futu" ? (
-        <p className="notice" role="note">
-          富途行情暂不可用，可使用 CSV 上传数据。
-        </p>
+        <div className="notice notice-row" role="note">
+          <span>富途行情暂不可用，可使用 CSV 上传数据。</span>
+          <button
+            type="button"
+            className="btn-small"
+            onClick={() => onChange({ ...form, source: "upload" })}
+          >
+            切到 CSV
+          </button>
+        </div>
       ) : null}
 
       <form
@@ -141,6 +196,17 @@ export function SetupPanel({
         onSubmit={(event) => {
           event.preventDefault();
           onSubmit();
+        }}
+        onKeyDown={(event) => {
+          if (
+            (event.ctrlKey || event.metaKey) &&
+            event.key === "Enter" &&
+            !submitting &&
+            check.ok
+          ) {
+            event.preventDefault();
+            onSubmit();
+          }
         }}
       >
         <div className="setup-group">
@@ -181,26 +247,19 @@ export function SetupPanel({
 
           {form.source === "futu" ? (
             <>
-              <label className="field">
-                代码
-                <input
-                  aria-label="代码"
-                  value={form.symbol}
-                  onChange={(event) =>
-                    onChange({
-                      ...form,
-                      symbol: event.target.value.toUpperCase(),
-                    })
-                  }
-                  onBlur={(event) =>
-                    void verifySymbol(event.target.value.trim().toUpperCase())
-                  }
-                />
-                {symbolNote ? (
-                  <span className="subline">{symbolNote}</span>
-                ) : null}
-                {fieldHint("symbol")}
-              </label>
+              <SymbolPicker
+                value={form.symbol}
+                watchlist={watchlist}
+                opendOnline={opendOnline}
+                error={
+                  activeFieldError?.field === "symbol"
+                    ? activeFieldError.message
+                    : null
+                }
+                onChange={(code) => onChange({ ...form, symbol: code })}
+                onImportSymbols={onImportSymbols}
+                onDeleteSymbol={onDeleteSymbol}
+              />
 
               <label className="field">
                 复权
@@ -226,7 +285,25 @@ export function SetupPanel({
               ) : null}
             </>
           ) : (
-            <div className="upload-box">
+            <div
+              className={`upload-box ${dragging ? "dragging" : ""}`}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                const file = event.dataTransfer.files?.[0];
+                if (file) {
+                  onUpload(file, {
+                    ...uploadMeta,
+                    symbol: uploadMeta.symbol || form.symbol || "US.SPY",
+                  });
+                }
+              }}
+            >
               {uploads.length > 0 ? (
                 <div className="upload-select-row">
                   <label className="field">
@@ -273,7 +350,10 @@ export function SetupPanel({
               ) : null}
 
               <label className="field">
-                上传 CSV
+                <span className="field-head">
+                  <span>上传 CSV</span>
+                  <em>支持拖拽文件到此处</em>
+                </span>
                 <input
                   aria-label="上传 CSV"
                   type="file"
@@ -362,7 +442,7 @@ export function SetupPanel({
 
               <div className="toolbar">
                 <a
-                  className="btn-link"
+                  className="btn-link btn-small"
                   href="/sample-daily.csv"
                   download="sample-daily.csv"
                 >
@@ -391,6 +471,24 @@ export function SetupPanel({
             {fieldHint("period")}
           </label>
 
+          <div className="range-presets" aria-label="快捷日期区间">
+            {datePresets
+              .filter((preset) => !preset.dailyOnly || period === "1d")
+              .map((preset) => (
+                <button
+                  key={preset.key}
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => {
+                    const next = dateRangePreset(preset.key);
+                    onChange({ ...form, start: next.start, end: next.end });
+                  }}
+                >
+                  {preset.label}
+                </button>
+              ))}
+          </div>
+
           <div className="pair">
             <label className="field">
               开始
@@ -417,10 +515,28 @@ export function SetupPanel({
               {fieldHint("end")}
             </label>
           </div>
+          {spanDays !== null ? (
+            <p className={`subline ${spanExceeded ? "warn-text" : ""}`}>
+              已选 {spanDays} 个自然日（{period} 上限 {maxDays} 天）
+              {spanExceeded ? "，超出上限将无法运行" : ""}
+            </p>
+          ) : null}
         </div>
 
         <div className="setup-group">
           <h3>策略</h3>
+
+          <StrategyPresets
+            form={form}
+            presets={savedStrategies}
+            activePresetId={activePresetId}
+            disabled={!check.ok}
+            onSaveNew={onSaveStrategy}
+            onUpdateExisting={onUpdateStrategy}
+            onApply={onApplyStrategy}
+            onDelete={onDeleteStrategy}
+          />
+
           <label className="field">
             策略
             <select
@@ -563,7 +679,7 @@ export function SetupPanel({
         <button
           className="primary submit-btn"
           type="submit"
-          disabled={submitting || !check.ok}
+          disabled={submitting || !check.ok || spanExceeded}
         >
           {submitting ? "提交中…" : "运行回测"}
         </button>
@@ -572,15 +688,35 @@ export function SetupPanel({
           {message || statusLine()}
         </p>
 
-        {job && (job.status === "queued" || job.status === "running") ? (
-          <div className="toolbar">
-            <button
-              type="button"
-              className="btn-small"
-              onClick={() => onCancelJob(job.id)}
-            >
-              取消任务
-            </button>
+        {isBusy && job ? (
+          <div className="progress-box">
+            <div className="step-track" aria-label="任务执行阶段">
+              {stageSteps.map((step, index) => {
+                const done =
+                  job.status === "running" &&
+                  currentStageIndex >= 0 &&
+                  index < currentStageIndex;
+                const active =
+                  job.status === "running" && index === currentStageIndex;
+                return (
+                  <span
+                    key={step.key}
+                    className={`step-node ${done ? "done" : ""} ${active ? "active" : ""}`}
+                  >
+                    {step.label}
+                  </span>
+                );
+              })}
+            </div>
+            <div className="toolbar">
+              <button
+                type="button"
+                className="btn-small"
+                onClick={() => onCancelJob(job.id)}
+              >
+                取消任务
+              </button>
+            </div>
           </div>
         ) : null}
 
