@@ -35,22 +35,37 @@ class RecordingQuote:
         self.rows: dict[date, list[dict[str, object]]] = {}
 
     def history_rows(
-        self, code: str, start: date, end: date, period: str, adjustment: str
+        self,
+        code: str,
+        start: date,
+        end: date,
+        period: str,
+        adjustment: str,
+        *,
+        stop: threading.Event | None = None,
     ) -> list[dict[str, object]]:
+        del stop
         self.calls.append((code, start, end, period, adjustment))
         found: list[dict[str, object]] = []
         for day in sessions_between(start, end):
             found.extend(self.rows.get(day, []))
         return found
 
-    def quota(self) -> Quota:
+    def quota(self, *, stop: threading.Event | None = None) -> Quota:
+        del stop
         return Quota(1, 10, frozenset({"US.SPY"}))
 
     def symbol(self, code: str) -> SymbolInfo:
         return SymbolInfo(code, "SPDR", "ETF", "1993-01-29")
 
-    def ensure_quota(self, code: str, known: set[str]) -> None:
-        del code, known
+    def ensure_quota(
+        self,
+        code: str,
+        known_symbols: set[str],
+        *,
+        stop: threading.Event | None = None,
+    ) -> None:
+        del code, known_symbols, stop
 
 
 def _free_port() -> int:
@@ -496,7 +511,7 @@ def test_slow_quote_does_not_block_the_worker(
     started = threading.Event()
     release = threading.Event()
 
-    def delayed_quote(*_args: object) -> list[dict[str, object]]:
+    def delayed_quote(*_args: object, **_kwargs: object) -> list[dict[str, object]]:
         started.set()
         assert release.wait(30)
         return []

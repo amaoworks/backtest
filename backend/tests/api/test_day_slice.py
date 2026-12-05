@@ -2,7 +2,7 @@ from backtest.api.routes import _slice_day
 
 
 def test_daily_window_keeps_each_session_date() -> None:
-    days: list[object] = [
+    days: list[dict[str, object]] = [
         {
             "date": day,
             "bars": [

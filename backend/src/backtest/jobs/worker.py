@@ -14,6 +14,8 @@ from backtest.ids import new_id
 from backtest.jobs.quote import QuoteRequests
 from backtest.jobs.runner import _remove, execute_job
 
+logger = logging.getLogger(__name__)
+
 
 def recover_interrupted(factory: sessionmaker[Session]) -> None:
     """Requeue running jobs left by a worker that is no longer alive.
@@ -200,11 +202,9 @@ def _probe(
             raise TimeoutError
 
     try:
-        if isinstance(client, FutuQuoteClient):
-            quota = requests.call(lambda stop: client.quota(stop=stop), check)
-        else:
-            quota = requests.call(lambda _: client.quota(), check)
-    except Exception:
+        quota = requests.call(lambda stop: client.quota(stop=stop), check)
+    except Exception as error:
+        logger.warning("OpenD health probe failed: %s", error)
         quota = None
     if quota is not None:
         status = "ok"
@@ -217,8 +217,8 @@ def _probe(
         worker.heartbeat_at = utcnow()
         worker.opend_status = status
         worker.opend_checked_at = utcnow()
-        worker.quota_used = used if isinstance(used, int) else None
-        worker.quota_remaining = remaining if isinstance(remaining, int) else None
+        worker.quota_used = used
+        worker.quota_remaining = remaining
 
 
 def time_monotonic() -> float:

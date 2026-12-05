@@ -11,7 +11,7 @@ from backtest.config import Settings
 from backtest.data.cache import load_bars
 from backtest.data.calendar import previous_session
 from backtest.data.errors import DataError
-from backtest.data.futu_client import FutuQuoteClient, HistoryClient
+from backtest.data.futu_client import HistoryClient
 from backtest.data.parquet_io import read_bars
 from backtest.data.snapshot import Bar, DataSource, Snapshot
 from backtest.data.snapshot_store import load_snapshot, store_snapshot
@@ -138,31 +138,17 @@ def _futu_bars(
     store = CoverageStore(session)
 
     def before_fetch() -> None:
-        ensure_quota = getattr(client, "ensure_quota", None)
-        if ensure_quota is None:
-            return
         known = store.symbols_since(utcnow() - timedelta(days=30))
-        if isinstance(client, FutuQuoteClient):
-            futu: FutuQuoteClient = client
-            requests.call(
-                lambda stop: futu.ensure_quota(symbol, known, stop=stop), check
-            )
-        else:
-            requests.call(lambda _: ensure_quota(symbol, known), check)
+        requests.call(lambda stop: client.ensure_quota(symbol, known, stop=stop), check)
 
     def history_rows(
         code: str, first: date, last: date, period: Period, adjustment: str
     ) -> list[dict[str, object]]:
-        if isinstance(client, FutuQuoteClient):
-            futu: FutuQuoteClient = client
-            return requests.call(
-                lambda stop: futu.history_rows(
-                    code, first, last, period, adjustment, stop=stop
-                ),
-                check,
-            )
         return requests.call(
-            lambda _: client.history_rows(code, first, last, period, adjustment), check
+            lambda stop: client.history_rows(
+                code, first, last, period, adjustment, stop=stop
+            ),
+            check,
         )
 
     return load_bars(

@@ -142,17 +142,30 @@ class TableClient:
         self.calls: list[tuple[date, date]] = []
 
     def history_rows(
-        self, code: str, start: date, end: date, period: str, adjustment: str
+        self,
+        code: str,
+        start: date,
+        end: date,
+        period: str,
+        adjustment: str,
+        *,
+        stop: object = None,
     ) -> list[dict[str, object]]:
-        del code, period, adjustment
+        del code, period, adjustment, stop
         self.calls.append((start, end))
         found: list[dict[str, object]] = []
         for day in sessions_between(start, end):
             found.extend(self.rows.get(day, []))
         return found
 
-    def quota(self) -> Quota:
+    def quota(self, *, stop: object = None) -> Quota:
+        del stop
         raise NotImplementedError
+
+    def ensure_quota(
+        self, code: str, known_symbols: set[str], *, stop: object = None
+    ) -> None:
+        del code, known_symbols, stop
 
     def symbol(self, code: str) -> SymbolInfo:
         raise NotImplementedError

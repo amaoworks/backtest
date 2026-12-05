@@ -33,9 +33,16 @@ class Rows:
         self.calls = 0
 
     def history_rows(
-        self, code: str, start: date, end: date, period: str, adjustment: str
+        self,
+        code: str,
+        start: date,
+        end: date,
+        period: str,
+        adjustment: str,
+        *,
+        stop: object = None,
     ) -> list[dict[str, object]]:
-        del code, adjustment
+        del code, adjustment, stop
         self.calls += 1
         rows = []
         for day in sessions_between(start, end):
@@ -45,8 +52,14 @@ class Rows:
                 rows.extend(_intraday(day))
         return rows
 
-    def quota(self) -> Quota:
+    def quota(self, *, stop: object = None) -> Quota:
+        del stop
         raise NotImplementedError
+
+    def ensure_quota(
+        self, code: str, known_symbols: set[str], *, stop: object = None
+    ) -> None:
+        del code, known_symbols, stop
 
     def symbol(self, code: str) -> SymbolInfo:
         raise NotImplementedError

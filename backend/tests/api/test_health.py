@@ -76,8 +76,14 @@ class _QuietQuote:
     def history_rows(self, *_args: object, **_kwargs: object) -> list[object]:
         return []
 
-    def quota(self) -> None:
+    def quota(self, *, stop: threading.Event | None = None) -> None:
+        del stop
         return None
+
+    def ensure_quota(
+        self, _code: str, _known: set[str], *, stop: threading.Event | None = None
+    ) -> None:
+        del stop
 
     def symbol(self, _code: str) -> None:
         return None

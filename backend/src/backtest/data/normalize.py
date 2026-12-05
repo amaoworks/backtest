@@ -3,7 +3,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from backtest.data.calendar import session_close
+from backtest.data.calendar import is_session, session_close
 from backtest.data.errors import DataError
 from backtest.data.snapshot import ET, Bar
 from backtest.strategies.schemas import Period
@@ -104,9 +104,7 @@ def normalize_futu_rows(
         prices = _ohlc(row, where)
         if period == "1d":
             trading = datetime.fromisoformat(str(row.get("time_key", ""))[:10]).date()
-            close = (
-                session_close(trading) if _is_session(trading) else _sixteen(trading)
-            )
+            close = session_close(trading) if is_session(trading) else _sixteen(trading)
             opened = close.replace(hour=9, minute=30, second=0, microsecond=0)
             bars.append(
                 Bar(
@@ -136,12 +134,6 @@ def normalize_futu_rows(
             )
         )
     return tuple(bars)
-
-
-def _is_session(day: date) -> bool:
-    from backtest.data.calendar import is_session
-
-    return is_session(day)
 
 
 def _sixteen(day: date) -> datetime:

@@ -2,6 +2,7 @@ import csv
 import io
 import json
 from pathlib import Path
+from typing import Any
 
 from backtest.results.builder import BacktestResult
 from backtest.results.metrics import OverviewDay
@@ -89,7 +90,7 @@ def write_error(directory: Path, code: str, message: str) -> None:
     (directory / "log.txt").write_text(f"{code}: {message}\n", encoding="utf-8")
 
 
-def read_json(path: Path) -> object:
+def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 

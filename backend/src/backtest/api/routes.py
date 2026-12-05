@@ -1,12 +1,14 @@
 import gzip
 import hashlib
 import json
+import logging
 import re
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
@@ -28,6 +30,7 @@ from backtest.data.errors import DataError
 from backtest.data.parquet_io import write_bars
 from backtest.data.snapshot import Adjustment, Snapshot
 from backtest.db.models import AuditLog, Job, ResultRecord, Upload, User, Worker
+from backtest.db.models import Session as SessionRow
 from backtest.db.session import session_scope
 from backtest.ids import new_id
 from backtest.results.export import read_json, trades_csv
@@ -37,6 +40,7 @@ from backtest.strategies.schemas import IntradayT, Period, RunConfig
 from .errors import ApiError
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 _SYMBOL = re.compile(r"US\.[A-Z][A-Z0-9.]{0,15}")
 
 
@@ -110,7 +114,7 @@ def principal(request: Request) -> Principal:
     digest = hashlib.sha256(token.encode()).hexdigest()
     now = utcnow()
     with session_scope(_factory(request)) as session:
-        row = session.get(_session_model(), digest)
+        row = session.get(SessionRow, digest)
         if (
             row is None
             or row.expires_at <= now
@@ -127,12 +131,6 @@ def principal(request: Request) -> Principal:
         return Principal(
             user.id, user.issuer, user.sub, user.username, user.display_name, user.role
         )
-
-
-def _session_model() -> type:
-    from backtest.db.models import Session as SessionRow
-
-    return SessionRow
 
 
 def _client_ip(request: Request) -> str | None:
@@ -161,12 +159,6 @@ def _safe_next(value: str) -> str:
     return value
 
 
-def _job_summary(summary: object) -> dict[str, object] | None:
-    if isinstance(summary, dict) and isinstance(summary.get("summary"), dict):
-        return summary["summary"]
-    return None
-
-
 def _queue_position(session: Session, job: Job) -> int | None:
     if job.status != "queued":
         return None
@@ -183,11 +175,8 @@ def _queue_position(session: Session, job: Job) -> int | None:
 
 
 def _public_job(session: Session, job: Job, *, detail: bool) -> dict[str, object]:
-    summary_doc = None
-    if job.status == "succeeded":
-        record = session.get(ResultRecord, job.id)
-        if record is not None:
-            summary_doc = json.loads(record.summary_json)
+    record = session.get(ResultRecord, job.id) if job.status == "succeeded" else None
+    summary_doc = None if record is None else json.loads(record.summary_json)
     body: dict[str, object] = {
         "id": job.id,
         "status": job.status,
@@ -206,23 +195,16 @@ def _public_job(session: Session, job: Job, *, detail: bool) -> dict[str, object
         "error": None
         if job.error_code is None
         else {"code": job.error_code, "message": job.error_message},
-        "summary": _job_summary(summary_doc),
+        "summary": None if summary_doc is None else summary_doc["summary"],
         "compare_key": job.compare_key,
         "benchmark_key": job.benchmark_key,
     }
     if detail:
         body["config"] = json.loads(job.config_json)
         dates: list[str] = []
-        record = session.get(ResultRecord, job.id)
         overview_path = None if record is None else Path(record.dir) / "overview.json"
         if overview_path is not None and overview_path.exists():
-            raw = read_json(overview_path)
-            if isinstance(raw, list):
-                dates = [
-                    str(item["date"])
-                    for item in raw
-                    if isinstance(item, dict) and "date" in item
-                ]
+            dates = [str(item["date"]) for item in read_json(overview_path)]
         body["dates"] = dates
     return body
 
@@ -282,7 +264,7 @@ async def auth_callback(request: Request) -> Response:
         user_id = user.id
         raw = secrets.token_urlsafe(32)
         session.add(
-            _session_model()(
+            SessionRow(
                 id_hash=hashlib.sha256(raw.encode()).hexdigest(),
                 user_id=user_id,
                 id_token=token.get("id_token"),
@@ -316,7 +298,7 @@ async def logout(request: Request) -> JSONResponse:
     digest = hashlib.sha256(token.encode()).hexdigest()
     id_token = ""
     with session_scope(_factory(request)) as session:
-        row = session.get(_session_model(), digest)
+        row = session.get(SessionRow, digest)
         if row is not None:
             id_token = row.id_token or ""
             session.delete(row)
@@ -494,7 +476,7 @@ def delete_upload(upload_id: str, request: Request) -> dict[str, bool]:
 
 def _validate_job(
     body: JobIn, settings: Settings, session: Session, owner_id: str
-) -> tuple[RunConfig, dict[str, object]]:
+) -> tuple[RunConfig, dict[str, object], dict[str, object]]:
     if body.start > body.end:
         raise ApiError(
             422,
@@ -523,6 +505,7 @@ def _validate_job(
             field = ".".join(str(item) for item in loc)
         raise ApiError(422, "VALIDATION_ERROR", message, {"field": field}) from error
     data = body.data
+    stored: dict[str, object]
     if data.source == "upload":
         if not data.upload_id:
             raise ApiError(
@@ -554,10 +537,6 @@ def _validate_job(
             )
         period = data.period
         adjustment = data.adjustment or "qfq"
-        if adjustment not in ("qfq", "none"):
-            raise ApiError(
-                422, "VALIDATION_ERROR", "复权口径无效。", {"field": "adjustment"}
-            )
         stored = {
             "source": "futu",
             "symbol": data.symbol,
@@ -579,7 +558,7 @@ def _validate_job(
         )
     payload = config.model_dump(mode="json")
     payload["data"] = stored
-    return config, payload
+    return config, payload, stored
 
 
 @router.post("/api/jobs", status_code=202, operation_id="createJob")
@@ -606,47 +585,44 @@ def create_job(body: JobIn, request: Request) -> JSONResponse:
             or int(queued or 0) >= settings.max_queued_jobs
         ):
             raise ApiError(429, "QUEUE_FULL", "排队任务已达上限。")
-        config, payload = _validate_job(body, settings, session, user.id)
+        config, payload, data = _validate_job(body, settings, session, user.id)
         job_id = new_id()
         now = utcnow()
-        raw_data = payload["data"]
-        data = raw_data if isinstance(raw_data, dict) else {}
-        session.add(
-            Job(
-                id=job_id,
-                owner_id=user.id,
-                status="queued",
-                stage=None,
-                attempt=0,
-                max_attempts=2,
-                request_json=body.model_dump_json(),
-                config_json=json.dumps(payload, ensure_ascii=False),
-                label=config.label,
-                strategy=config.strategy.id,
-                symbol=str(data.get("symbol") or ""),
-                period=str(data.get("period") or ""),
-                start_date=config.start.isoformat(),
-                end_date=config.end.isoformat(),
-                capital=config.capital,
-                snapshot_hash=None,
-                market_hash=None,
-                compare_key=None,
-                benchmark_key=None,
-                rerun_of=None,
-                engine_name=None,
-                engine_version=None,
-                app_version=settings.app_version,
-                error_code=None,
-                error_message=None,
-                cancel_requested=0,
-                worker_id=None,
-                heartbeat_at=None,
-                created_at=now,
-                started_at=None,
-                finished_at=None,
-                deleted_at=None,
-            )
+        job = Job(
+            id=job_id,
+            owner_id=user.id,
+            status="queued",
+            stage=None,
+            attempt=0,
+            max_attempts=2,
+            request_json=body.model_dump_json(),
+            config_json=json.dumps(payload, ensure_ascii=False),
+            label=config.label,
+            strategy=config.strategy.id,
+            symbol=str(data.get("symbol") or ""),
+            period=str(data.get("period") or ""),
+            start_date=config.start.isoformat(),
+            end_date=config.end.isoformat(),
+            capital=config.capital,
+            snapshot_hash=None,
+            market_hash=None,
+            compare_key=None,
+            benchmark_key=None,
+            rerun_of=None,
+            engine_name=None,
+            engine_version=None,
+            app_version=settings.app_version,
+            error_code=None,
+            error_message=None,
+            cancel_requested=0,
+            worker_id=None,
+            heartbeat_at=None,
+            created_at=now,
+            started_at=None,
+            finished_at=None,
+            deleted_at=None,
         )
+        session.add(job)
         audit(
             session,
             user.id,
@@ -656,8 +632,7 @@ def create_job(body: JobIn, request: Request) -> JSONResponse:
             _client_ip(request),
         )
         session.flush()
-        stored = session.get(Job, job_id)
-        position = 1 if stored is None else _queue_position(session, stored)
+        position = _queue_position(session, job)
     return JSONResponse(
         {"id": job_id, "status": "queued", "queue_position": position}, status_code=202
     )
@@ -750,42 +725,41 @@ def rerun_job(job_id: str, request: Request) -> JSONResponse:
             raise ApiError(429, "QUEUE_FULL", "排队任务已达上限。")
         new_job = new_id()
         now = utcnow()
-        session.add(
-            Job(
-                id=new_job,
-                owner_id=user.id,
-                status="queued",
-                stage=None,
-                attempt=0,
-                max_attempts=2,
-                request_json=source.request_json,
-                config_json=source.config_json,
-                label=source.label,
-                strategy=source.strategy,
-                symbol=source.symbol,
-                period=source.period,
-                start_date=source.start_date,
-                end_date=source.end_date,
-                capital=source.capital,
-                snapshot_hash=source.snapshot_hash,
-                market_hash=None,
-                compare_key=None,
-                benchmark_key=None,
-                rerun_of=source.id,
-                engine_name=None,
-                engine_version=None,
-                app_version=settings.app_version,
-                error_code=None,
-                error_message=None,
-                cancel_requested=0,
-                worker_id=None,
-                heartbeat_at=None,
-                created_at=now,
-                started_at=None,
-                finished_at=None,
-                deleted_at=None,
-            )
+        job = Job(
+            id=new_job,
+            owner_id=user.id,
+            status="queued",
+            stage=None,
+            attempt=0,
+            max_attempts=2,
+            request_json=source.request_json,
+            config_json=source.config_json,
+            label=source.label,
+            strategy=source.strategy,
+            symbol=source.symbol,
+            period=source.period,
+            start_date=source.start_date,
+            end_date=source.end_date,
+            capital=source.capital,
+            snapshot_hash=source.snapshot_hash,
+            market_hash=None,
+            compare_key=None,
+            benchmark_key=None,
+            rerun_of=source.id,
+            engine_name=None,
+            engine_version=None,
+            app_version=settings.app_version,
+            error_code=None,
+            error_message=None,
+            cancel_requested=0,
+            worker_id=None,
+            heartbeat_at=None,
+            created_at=now,
+            started_at=None,
+            finished_at=None,
+            deleted_at=None,
         )
+        session.add(job)
         audit(
             session,
             user.id,
@@ -795,8 +769,7 @@ def rerun_job(job_id: str, request: Request) -> JSONResponse:
             _client_ip(request),
         )
         session.flush()
-        stored = session.get(Job, new_job)
-        position = 1 if stored is None else _queue_position(session, stored)
+        position = _queue_position(session, job)
     return JSONResponse(
         {"id": new_job, "status": "queued", "queue_position": position}, status_code=202
     )
@@ -829,10 +802,7 @@ def job_summary(job_id: str, request: Request) -> dict[str, object]:
     with session_scope(_factory(request)) as session:
         job = _owned_job(session, user.id, job_id)
         record = _require_result(session, job)
-        payload = read_json(Path(record.dir) / "summary.json")
-    if not isinstance(payload, dict):
-        raise ApiError(500, "INTERNAL", "结果摘要无效。")
-    return payload
+        return read_json(Path(record.dir) / "summary.json")
 
 
 @router.get("/api/jobs/{job_id}/overview", operation_id="getJobOverview")
@@ -841,10 +811,7 @@ def job_overview(job_id: str, request: Request) -> list[object]:
     with session_scope(_factory(request)) as session:
         job = _owned_job(session, user.id, job_id)
         record = _require_result(session, job)
-        payload = read_json(Path(record.dir) / "overview.json")
-    if not isinstance(payload, list):
-        raise ApiError(500, "INTERNAL", "逐日结果无效。")
-    return payload
+        return read_json(Path(record.dir) / "overview.json")
 
 
 @router.get("/api/jobs/{job_id}/days/{day}", operation_id="getJobDay")
@@ -855,36 +822,30 @@ def job_day(job_id: str, day: str, request: Request) -> dict[str, object]:
         record = _require_result(session, job)
         directory = Path(record.dir)
         summary = read_json(directory / "summary.json")
-    granularity = "intraday"
-    if isinstance(summary, dict) and summary.get("granularity") == "daily":
-        granularity = "daily"
+    granularity = "daily" if summary.get("granularity") == "daily" else "intraday"
     if granularity == "daily":
         raw_days = read_json(directory / "days" / "all.json")
     else:
         path = directory / "days" / f"{day}.json"
         if not path.exists():
             raise ApiError(404, "NOT_FOUND", "找不到该交易日。")
-        one = read_json(path)
-        raw_days = [one]
-    if not isinstance(raw_days, list):
-        raise ApiError(500, "INTERNAL", "K 线结果无效。")
+        raw_days = [read_json(path)]
     return _slice_day(raw_days, day, granularity)
 
 
 def _slice_day(
-    days: list[object], selected: str, granularity: str
+    days: Sequence[dict[str, Any]], selected: str, granularity: str
 ) -> dict[str, object]:
-    parsed = [day for day in days if isinstance(day, dict)]
     if granularity == "intraday":
-        day = next((item for item in parsed if item.get("date") == selected), None)
+        day = next((item for item in days if item["date"] == selected), None)
         if day is None:
             raise ApiError(404, "NOT_FOUND", "找不到该交易日。")
-        events = _list(day.get("events"))
-        bars = _list(day.get("bars"))
+        events = list(day["events"])
+        bars = list(day["bars"])
         focus = len(bars) - 1 if bars else 0
         for event in events:
-            if isinstance(event, dict) and event.get("kind") == "fill":
-                focus = int(event.get("barIndex") or 0)
+            if event["kind"] == "fill":
+                focus = int(event["barIndex"])
         return {
             "date": selected,
             "granularity": "intraday",
@@ -893,47 +854,31 @@ def _slice_day(
             "events": events,
         }
     index = next(
-        (
-            position
-            for position, item in enumerate(parsed)
-            if item.get("date") == selected
-        ),
+        (position for position, item in enumerate(days) if item["date"] == selected),
         None,
     )
     if index is None:
         raise ApiError(404, "NOT_FOUND", "找不到该交易日。")
-    window = parsed[max(0, index - 15) : index + 16]
-    bars: list[object] = []
-    events: list[object] = []
+    window = days[max(0, index - 15) : index + 16]
+    bars: list[dict[str, Any]] = []
+    events: list[dict[str, Any]] = []
     focus = 0
     for item in window:
-        item_bars = _list(item.get("bars"))
-        item_events = _list(item.get("events"))
+        item_bars = item["bars"]
+        item_events = item["events"]
         offset = len(bars)
+        session_date = item["date"]
         chosen = (
             item_events
-            if item.get("date") == selected
-            else [
-                event
-                for event in item_events
-                if isinstance(event, dict) and event.get("kind") == "fill"
-            ]
+            if session_date == selected
+            else [event for event in item_events if event["kind"] == "fill"]
         )
-        if item.get("date") == selected:
+        if session_date == selected:
             focus = offset
         for event in chosen:
-            if isinstance(event, dict):
-                moved = dict(event)
-                moved["barIndex"] = offset + int(event.get("barIndex") or 0)
-                events.append(moved)
-        session_date = item.get("date")
+            events.append({**event, "barIndex": offset + int(event["barIndex"])})
         for bar in item_bars:
-            if isinstance(bar, dict):
-                copied = dict(bar)
-                copied["date"] = session_date
-                bars.append(copied)
-            else:
-                bars.append(bar)
+            bars.append({**bar, "date": session_date})
     return {
         "date": selected,
         "granularity": "daily",
@@ -943,12 +888,9 @@ def _slice_day(
     }
 
 
-def _load_result(record: ResultRecord) -> dict[str, object]:
+def _load_result(record: ResultRecord) -> dict[str, Any]:
     raw = gzip.decompress((Path(record.dir) / "result.json.gz").read_bytes())
-    payload = json.loads(raw)
-    if not isinstance(payload, dict):
-        raise ApiError(500, "INTERNAL", "结果文件无效。")
-    return payload
+    return json.loads(raw)
 
 
 @router.get("/api/jobs/{job_id}/export/trades.csv", operation_id="exportTrades")
@@ -1003,10 +945,8 @@ def compare_jobs(request: Request, a: str, b: str) -> dict[str, object]:
         right_summary = read_json(Path(right_record.dir) / "summary.json")
         left_overview = read_json(Path(left_record.dir) / "overview.json")
         right_overview = read_json(Path(right_record.dir) / "overview.json")
-    if not isinstance(left_summary, dict) or not isinstance(right_summary, dict):
-        raise ApiError(500, "INTERNAL", "结果摘要无效。")
-    left_dates = _dates(left_overview)
-    right_dates = _dates(right_overview)
+    left_dates = [str(item["date"]) for item in left_overview]
+    right_dates = [str(item["date"]) for item in right_overview]
     same = (
         left_summary.get("compareKey") == right_summary.get("compareKey")
         and left_dates == right_dates
@@ -1031,22 +971,6 @@ def compare_jobs(request: Request, a: str, b: str) -> dict[str, object]:
     return {**decision, "overview": right_overview if decision["overlay"] else []}
 
 
-def _list(value: object) -> list[object]:
-    if isinstance(value, list):
-        return [item for item in value]
-    return []
-
-
-def _dates(overview: object) -> list[str]:
-    if not isinstance(overview, list):
-        return []
-    return [
-        str(item["date"])
-        for item in overview
-        if isinstance(item, dict) and "date" in item
-    ]
-
-
 @router.get("/api/admin/futu", operation_id="adminFutu")
 def admin_futu(request: Request) -> dict[str, object]:
     user = principal(request)
@@ -1068,23 +992,19 @@ def admin_futu(request: Request) -> dict[str, object]:
 
 def health_payload(request: Request) -> tuple[int, dict[str, object]]:
     database = "ok"
-    try:
-        with session_scope(_factory(request)) as session:
-            session.scalar(select(func.count()).select_from(User))
-    except Exception:
-        database = "down"
     worker_status = "down"
     worker_detail = "没有 worker 心跳"
     opend_status = "down"
     opend_detail = "尚未检查富途行情"
     try:
         with session_scope(_factory(request)) as session:
+            session.scalar(select(func.count()).select_from(User))
             worker = session.scalar(
                 select(Worker).order_by(Worker.heartbeat_at.desc()).limit(1)
             )
             if worker is not None:
-                age = utcnow() - worker.heartbeat_at
-                if age <= WORKER_HEALTH:
+                now = utcnow()
+                if now - worker.heartbeat_at <= WORKER_HEALTH:
                     worker_status = "ok"
                     worker_detail = None
                 else:
@@ -1092,13 +1012,14 @@ def health_payload(request: Request) -> tuple[int, dict[str, object]]:
                 if (
                     worker.opend_status == "ok"
                     and worker.opend_checked_at
-                    and utcnow() - worker.opend_checked_at <= timedelta(seconds=60)
+                    and now - worker.opend_checked_at <= timedelta(seconds=60)
                 ):
                     opend_status = "ok"
                     opend_detail = None
                 elif worker.opend_status:
                     opend_detail = "富途行情暂不可用"
     except Exception:
+        logger.warning("Health check database query failed", exc_info=True)
         database = "down"
     status = "ok" if database == "ok" else "degraded"
     body = {

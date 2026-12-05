@@ -84,7 +84,6 @@ const setupSchema = z
     fillRule: z.enum(["through", "touch"]),
   })
   .superRefine((input, ctx) => {
-    const period = lockedPeriod(input.strategyId, input.period);
     if (input.start > input.end) {
       ctx.addIssue({
         code: "custom",
@@ -107,13 +106,6 @@ const setupSchema = z
         code: "custom",
         path: ["uploadId"],
         message: "请选择上传的行情。",
-      });
-    }
-    if (input.strategyId === "intraday_t" && period !== "5m") {
-      ctx.addIssue({
-        code: "custom",
-        path: ["period"],
-        message: "日内做 T 需要 5 分钟行情。",
       });
     }
     if (input.strategyId === "sma_cross") {
@@ -324,80 +316,81 @@ export function strategyParams(
   return {};
 }
 
+const jobConfigSchema = z.object({
+  data: z
+    .object({
+      source: z.enum(["futu", "upload"]).optional(),
+      upload_id: z.string().nullable().optional(),
+      symbol: z.string().nullable().optional(),
+      period: z.enum(["1d", "5m"]).optional(),
+      adjustment: z.string().nullable().optional(),
+    })
+    .optional(),
+  start: z.string().optional(),
+  end: z.string().optional(),
+  capital: z.number().optional(),
+  fee_bps: z.number().optional(),
+  slippage_bps: z.number().optional(),
+  strategy: z
+    .object({
+      id: z.enum(["buy_hold", "sma_cross", "intraday_t"]).optional(),
+      params: z
+        .object({
+          fast: z.number().optional(),
+          slow: z.number().optional(),
+          allocation_pct: z.number().optional(),
+          stop_loss_pct: z.number().optional(),
+          take_profit_pct: z.number().optional(),
+          base_shares: z.number().optional(),
+          order_shares: z.number().optional(),
+          max_shares: z.number().optional(),
+          entry_cents: z.number().optional(),
+          target_cents: z.number().optional(),
+          cost_cents: z.number().optional(),
+          fill_rule: z.enum(["through", "touch"]).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+});
+
 export function setupFromJobConfig(
   current: SetupInput,
   config: Record<string, unknown> | undefined,
   label: string | null | undefined,
 ): SetupInput {
-  if (!config) return current;
-  const next: SetupInput = { ...current, label: label ?? "" };
-  const data = config.data as Record<string, unknown> | undefined;
-  if (data) {
-    if (data.source === "upload") {
-      next.source = "upload";
-      if (typeof data.upload_id === "string") next.uploadId = data.upload_id;
-    } else if (data.source === "futu") {
-      next.source = "futu";
-      if (typeof data.symbol === "string") next.symbol = data.symbol;
-      if (data.adjustment === "qfq" || data.adjustment === "none") {
-        next.adjustment = data.adjustment;
-      }
-    }
-    if (data.period === "1d" || data.period === "5m") {
-      next.period = data.period;
-    }
-  }
-  if (typeof config.start === "string") next.start = config.start;
-  if (typeof config.end === "string") next.end = config.end;
-  if (typeof config.capital === "number") next.capital = config.capital;
-  if (typeof config.fee_bps === "number") next.feeBps = config.fee_bps;
-  if (typeof config.slippage_bps === "number") {
-    next.slippageBps = config.slippage_bps;
-  }
-  const strategy = config.strategy as
-    { id?: string; params?: Record<string, unknown> } | undefined;
-  if (
-    strategy?.id === "buy_hold" ||
-    strategy?.id === "sma_cross" ||
-    strategy?.id === "intraday_t"
-  ) {
-    next.strategyId = strategy.id;
-    const params = strategy.params ?? {};
-    if (strategy.id === "sma_cross") {
-      if (typeof params.fast === "number") next.fast = params.fast;
-      if (typeof params.slow === "number") next.slow = params.slow;
-      if (typeof params.allocation_pct === "number") {
-        next.allocationPct = params.allocation_pct;
-      }
-      if (typeof params.stop_loss_pct === "number") {
-        next.stopLossPct = params.stop_loss_pct;
-      }
-      if (typeof params.take_profit_pct === "number") {
-        next.takeProfitPct = params.take_profit_pct;
-      }
-    } else if (strategy.id === "intraday_t") {
-      if (typeof params.base_shares === "number") {
-        next.baseShares = params.base_shares;
-      }
-      if (typeof params.order_shares === "number") {
-        next.orderShares = params.order_shares;
-      }
-      if (typeof params.max_shares === "number") {
-        next.maxShares = params.max_shares;
-      }
-      if (typeof params.entry_cents === "number") {
-        next.entryCents = params.entry_cents;
-      }
-      if (typeof params.target_cents === "number") {
-        next.targetCents = params.target_cents;
-      }
-      if (typeof params.cost_cents === "number") {
-        next.costCents = params.cost_cents;
-      }
-      if (params.fill_rule === "through" || params.fill_rule === "touch") {
-        next.fillRule = params.fill_rule;
-      }
-    }
-  }
-  return next;
+  const parsed = jobConfigSchema.safeParse(config);
+  if (!parsed.success) return current;
+  const { data, strategy, ...rest } = parsed.data;
+  const params = strategy?.params;
+  return {
+    ...current,
+    label: label ?? "",
+    source: data?.source ?? current.source,
+    uploadId: data?.upload_id ?? current.uploadId,
+    symbol: data?.symbol ?? current.symbol,
+    period: data?.period ?? current.period,
+    adjustment:
+      data?.adjustment === "qfq" || data?.adjustment === "none"
+        ? data.adjustment
+        : current.adjustment,
+    start: rest.start ?? current.start,
+    end: rest.end ?? current.end,
+    capital: rest.capital ?? current.capital,
+    feeBps: rest.fee_bps ?? current.feeBps,
+    slippageBps: rest.slippage_bps ?? current.slippageBps,
+    strategyId: strategy?.id ?? current.strategyId,
+    fast: params?.fast ?? current.fast,
+    slow: params?.slow ?? current.slow,
+    allocationPct: params?.allocation_pct ?? current.allocationPct,
+    stopLossPct: params?.stop_loss_pct ?? current.stopLossPct,
+    takeProfitPct: params?.take_profit_pct ?? current.takeProfitPct,
+    baseShares: params?.base_shares ?? current.baseShares,
+    orderShares: params?.order_shares ?? current.orderShares,
+    maxShares: params?.max_shares ?? current.maxShares,
+    entryCents: params?.entry_cents ?? current.entryCents,
+    targetCents: params?.target_cents ?? current.targetCents,
+    costCents: params?.cost_cents ?? current.costCents,
+    fillRule: params?.fill_rule ?? current.fillRule,
+  };
 }

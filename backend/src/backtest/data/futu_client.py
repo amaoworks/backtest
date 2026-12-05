@@ -98,9 +98,15 @@ class HistoryClient(Protocol):
         end: date,
         period: Period,
         adjustment: str,
+        *,
+        stop: threading.Event | None = None,
     ) -> list[dict[str, object]]: ...
 
-    def quota(self) -> Quota: ...
+    def quota(self, *, stop: threading.Event | None = None) -> Quota: ...
+
+    def ensure_quota(
+        self, code: str, known_symbols: set[str], *, stop: threading.Event | None = None
+    ) -> None: ...
 
     def symbol(self, code: str) -> SymbolInfo: ...
 

@@ -6,10 +6,13 @@ usage() {
 用法
   ./dev.sh [local] [--port PORT] [--api-port PORT] [--env-file FILE] [--skip-install]
                                         启动本地调试，默认检查并安装依赖
-  ./dev.sh docker [--env-file FILE]      构建镜像并启动 Docker Compose
-  ./dev.sh build  [--env-file FILE]      只构建 Docker 镜像
-  ./dev.sh down   [--env-file FILE]      停止 Docker Compose，保留数据卷
-  ./dev.sh --help                        查看帮助
+  ./dev.sh docker [--with-opend] [--env-file FILE]
+                                        构建镜像并启动 Docker Compose（加 --with-opend 同时启动独立 OpenD）
+  ./dev.sh build  [--with-opend] [--env-file FILE]
+                                        只构建 Docker 镜像
+  ./dev.sh down   [--env-file FILE]     停止 Docker Compose（含 OpenD），保留数据卷
+  ./dev.sh opend  [--env-file FILE]     仅启动独立富途 OpenD 容器（供本地调试或单独部署）
+  ./dev.sh --help                       查看帮助
 
 本地端口默认 4173 / 8000，可用 BACKTEST_DEV_WEB_PORT /
 BACKTEST_DEV_API_PORT 设置。命令行参数优先，也支持 --port=4180。
@@ -162,31 +165,40 @@ case "$mode" in
     printf '%s 已退出（%s），正在停止其余服务。\n' "$server" "$status" >&2
     exit "$((status == 0 ? 1 : status))"
     ;;
-  docker|build|down)
+  docker|build|down|opend)
     env_file=
-    case "${1:-}" in
-      --env-file)
-        [[ -n ${2:-} ]] || fail "--env-file 需要文件路径。"
-        env_file=$2
-        shift 2
-        ;;
-      --env-file=*)
-        env_file=${1#*=}
-        [[ -n "$env_file" ]] || fail "--env-file 需要文件路径。"
-        shift
-        ;;
-      -h|--help)
-        usage
-        exit 0
-        ;;
-    esac
-    (( $# == 0 )) || fail "未知 Docker 参数，运行 ./dev.sh --help 查看用法。"
+    with_opend=false
+    if [[ "$mode" == "opend" ]]; then
+      with_opend=true
+    fi
+    while (( $# )); do
+      case "$1" in
+        --with-opend)
+          with_opend=true
+          shift
+          ;;
+        --env-file)
+          [[ -n ${2:-} ]] || fail "--env-file 需要文件路径。"
+          env_file=$2
+          shift 2
+          ;;
+        --env-file=*)
+          env_file=${1#*=}
+          [[ -n "$env_file" ]] || fail "--env-file 需要文件路径。"
+          shift
+          ;;
+        -h|--help)
+          usage
+          exit 0
+          ;;
+        *)
+          fail "未知 Docker 参数，运行 ./dev.sh --help 查看用法。"
+          ;;
+      esac
+    done
     if [[ -n "$env_file" ]]; then
       [[ $env_file = /* ]] || env_file="$PWD/$env_file"
       [[ -f "$env_file" && -r "$env_file" ]] || fail "无法读取 $env_file"
-    elif [[ ! -f "$root/.env" && -z ${COMPOSE_ENV_FILES:-} &&
-            ${COMPOSE_DISABLE_ENV_FILE:-} != 1 && -f "$root/deploy/.env" ]]; then
-      env_file="$root/deploy/.env"
     fi
     require_command docker
     cd -- "$root"
@@ -194,10 +206,20 @@ case "$mode" in
     if [[ -n "$env_file" ]]; then
       compose+=(--env-file "$env_file")
     fi
+    if "$with_opend" || [[ "$mode" == "down" ]]; then
+      compose+=(--profile opend)
+    fi
     case "$mode" in
       docker) exec "${compose[@]}" up --build -d --wait ;;
-      build) exec "${compose[@]}" build api worker web ;;
+      build)
+        if "$with_opend"; then
+          exec "${compose[@]}" build api worker web opend
+        else
+          exec "${compose[@]}" build api worker web
+        fi
+        ;;
       down) exec "${compose[@]}" down ;;
+      opend) exec "${compose[@]}" up --build -d opend ;;
     esac
     ;;
   *)

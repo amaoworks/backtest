@@ -37,20 +37,14 @@ def sessions_between(start: date, end: date) -> tuple[date, ...]:
 def next_session(day: date) -> date:
     if is_session(day):
         return day
-    try:
-        return _day(_calendar().date_to_session(day.isoformat(), direction="next"))  # type: ignore[attr-defined]
-    except Exception:
-        return day
+    return _day(_calendar().date_to_session(day.isoformat(), direction="next"))  # type: ignore[attr-defined]
 
 
 def previous_session(day: date) -> date:
     calendar = _calendar()
-    try:
-        if is_session(day):
-            return _day(calendar.previous_session(day.isoformat()))  # type: ignore[attr-defined]
-        return _day(calendar.date_to_session(day.isoformat(), direction="previous"))  # type: ignore[attr-defined]
-    except Exception:
-        return day
+    if is_session(day):
+        return _day(calendar.previous_session(day.isoformat()))  # type: ignore[attr-defined]
+    return _day(calendar.date_to_session(day.isoformat(), direction="previous"))  # type: ignore[attr-defined]
 
 
 def session_close(day: date) -> datetime:

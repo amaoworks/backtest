@@ -1,6 +1,3 @@
-# 延用原 deploy/compose.yaml 的默认项目名和命名卷。
-name: deploy
-
 services:
   api:
     image: ${APP_IMAGE:-backtest-backend:local}
@@ -62,14 +59,19 @@ services:
       retries: 12
   opend:
     profiles: ["opend"]
+    image: ${OPEND_IMAGE:-backtest-opend:local}
     build:
-      context: ${OPEND_BUILD_CONTEXT:-../workbench/futu-opend}
+      context: ./futu-opend
     environment:
       FUTU_ACCOUNT_ID: ${FUTU_ACCOUNT_ID:-}
       FUTU_ACCOUNT_PWD_MD5: ${FUTU_ACCOUNT_PWD_MD5:-}
-      FUTU_OPEND_VER: "10.9.6908"
+      FUTU_OPEND_VER: ${FUTU_OPEND_VER:-10.9.6908}
+      FUTU_LANG: ${FUTU_LANG:-chs}
+      FUTU_LOG_LEVEL: ${FUTU_LOG_LEVEL:-info}
+      FUTU_AUTO_HOLD_QUOTE_RIGHT: ${FUTU_AUTO_HOLD_QUOTE_RIGHT:-1}
     expose: ["11111"]
     ports:
+      - "127.0.0.1:${FUTU_OPEND_HOST_PORT:-11111}:11111"
       - "127.0.0.1:${FUTU_OPEND_TELNET_HOST_PORT:-22222}:22222"
     volumes:
       - opend-bin:/opt/FutuOpenD
