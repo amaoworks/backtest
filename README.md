@@ -1,68 +1,105 @@
 # 回测工作台
 
-面向 1–5 位用户的独立部署回测工具。开发范围见 [MVP 计划](MVP-PLAN.md) 和 [实施规格](SPEC.md)。
+## 简介
 
-## 用 Docker Compose 启动
+面向 1–5 位用户的独立部署回测工具，支持导入 CSV 或使用富途行情运行策略回测。开发范围见 [MVP 计划](MVP-PLAN.md) 和 [实施规格](SPEC.md)。
+
+## 快速启动
+
+本地开发需要 Bash、uv、Node 和 pnpm。Python 与 Node 版本见 `.python-version` 和 `.nvmrc`。
 
 ```sh
-docker compose -f deploy/compose.yaml up --build -d --wait
+./dev.sh
+./dev.sh --help
+./dev.sh --skip-install --port 4180 --api-port 8001
+```
+
+默认在 `127.0.0.1:4173` 启动工作台、在 `127.0.0.1:8000` 启动 API，同时启动 worker 和模拟 YPASS。打开工作台，用模拟身份登录后导入示例 CSV 即可回测。按 Ctrl+C 停止，调试数据随进程退出清理。 [示例 CSV](frontend/public/sample-daily.csv)
+
+### 开发检查
+
+开发模式的 API 文档位于 `/api/docs`。修改接口后重新生成 TypeScript 声明。
+
+```sh
+uv run --locked --project backend pre-commit install
+pnpm --dir frontend openapi:generate
+node scripts/extract-prototype-golden.mjs --check
+uv run --locked --project backend pytest backend/tests
+pnpm --dir frontend test
+pnpm --dir frontend test:e2e
+```
+
+默认回测引擎为 NautilusTrader，可设置 `ENGINE=reference` 使用参考引擎。运行 `node scripts/extract-prototype-golden.mjs` 可从原型重新生成对照数据。提交使用 Conventional Commits（例如 `fix: 修复行情缓存`），发版标签遵循 SemVer（例如 `v1.2.3`）。 [引擎选型](docs/adr/0001-engine-choice.md) · [CI 检查](.github/workflows/ci.yml)
+
+## 配置说明
+
+```sh
+cp -n .env.example .env
+chmod 600 .env
+cp -n configs/allowlist.example.yaml configs/allowlist.local.yaml
+```
+
+- 配置优先级为内置默认值 → 配置文件 → 进程环境变量 → 对应的命令行参数。Compose 默认读取根目录 `.env`，可使用 `docker compose --env-file .env.local` 或 `./dev.sh docker --env-file=.env.local` 加载其他文件。
+- 启用 YPASS 时，在 `.env` 填写 `OIDC_ISSUER`、注册的 `OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET` 和至少 32 字节的随机 `SESSION_SECRET`（可用 `openssl rand -hex 32` 生成）。将 `ALLOWLIST_FILE` 指向 `./configs/allowlist.local.yaml`，并在 YAML 中填写同一个 issuer 和允许访问的组或用户。启用登录后，API 会在启动时检查这些值。留空 `OIDC_ISSUER` 可启动服务供健康检查。
+- `PUBLIC_URL` 使用浏览器实际访问的站点地址。更改本机端口时一并更新 `WEB_PORT` 和 `PUBLIC_URL`。在 YPASS 注册 `PUBLIC_URL` 加 `/api/auth/callback` 作为回调地址。
+- 从旧部署升级时，将已有的 `deploy/.env` 移到根目录，并更新准入名单路径。默认 Compose 项目名仍为 `deploy`，可继续使用原有数据卷。若旧部署指定了项目名，请沿用同一个 `-p` 或 `COMPOSE_PROJECT_NAME`。已有备份任务需将脚本路径更新为 `scripts/backup-data.sh`。
+
+[环境变量示例](.env.example) · [准入名单示例](configs/allowlist.example.yaml)
+
+## 部署方式
+
+### 本地构建镜像
+
+默认绑定宿主机 `127.0.0.1:8080`。健康接口返回数据库、worker 和 OpenD 的状态。
+
+```sh
+docker compose up -d --build --wait
 curl --fail http://127.0.0.1:8080/api/health
+docker compose down
 ```
 
-健康接口返回 HTTP 200，正文包含 `database`、`worker` 和 `opend`。数据库可用时 `database.status` 为 `ok`。在同一地址打开 [工作台](http://127.0.0.1:8080/)。
+也可用 `./dev.sh docker` 构建并启动、`./dev.sh build` 只构建、`./dev.sh down` 停止服务并保留数据卷。Caddy 配置随 Web 镜像打包，修改后通过重新构建生效。
 
-Compose 默认绑定本机。可将 `deploy/.env.example` 复制为 `deploy/.env` 后调整端口，再通过 `--env-file deploy/.env` 加载配置。
+### 使用远程镜像
+
+在 `.env` 中将 `APP_IMAGE` 和 `WEB_IMAGE` 指向镜像仓库中已发布的同一版本。API 和 worker 共用 `APP_IMAGE`。私有仓库需要先登录。
 
 ```sh
-docker compose -f deploy/compose.yaml down
+docker compose pull && docker compose up -d --no-build --wait
 ```
 
-### 接入富途 OpenD
+### 裸机运行
 
-如果 WorkBench 已通过 Compose 运行并登录 `futu-opend`，将 `deploy/.env` 的 `FUTU_OPEND_HOST` 改为 `futu-opend`，端口保持 `11111`。`WORKBENCH_OPEND_NETWORK` 填入该容器所在的 Docker 网络，默认是 `workbench_default`。启动时叠加网络配置，由 WorkBench 管理富途登录。 [WorkBench OpenD 说明](../workbench/futu-opend/README.md#在工作台管理账号密码)
-
-```sh
-docker compose --env-file deploy/.env -f deploy/compose.yaml \
-  -f deploy/compose.workbench-opend.yaml up --build -d --wait
-```
-
-独立运行时，在 `deploy/.env` 中设置 `FUTU_ACCOUNT_ID` 和 `FUTU_ACCOUNT_PWD_MD5`，使用 `FUTU_OPEND_HOST=opend`。镜像使用同级 WorkBench 仓库的 `futu-opend` 构建目录。OpenD 的程序与登录状态保存在命名卷，行情端口留在 Docker 网络内，设备验证端口默认绑定宿主机 `127.0.0.1:22222`。
-
-```sh
-chmod 600 deploy/.env
-docker compose --env-file deploy/.env -f deploy/compose.yaml \
-  --profile opend up --build -d --wait
-```
-
-首次登录或换设备时，按需用 Telnet 连接本机设备验证端口。查看 `/api/health` 的 `opend.status`，worker 每分钟刷新富途状态。状态为 `ok` 后，在工作台选择「富途」、`US.SPY` 和日线，提交已收盘区间的回测。
-
-## 本地开发
-
-Python 和 Node 版本记录在 `.python-version` 和 `.nvmrc`，使用 uv 和 pnpm 安装锁定的依赖。
+安装 Caddy，按配置说明填写 `.env`。从项目根目录安装依赖、构建前端，再分别在三个终端启动 API、worker 和 Caddy。先启动 API 初始化数据库，API 及 worker 需使用同一数据目录。可在 `.env` 设置 `DATA_DIR=./data.local`，默认路径为 `/data`。
 
 ```sh
 uv sync --locked --project backend
 pnpm --dir frontend install --frozen-lockfile
-uv run --locked --project backend pre-commit install
+pnpm --dir frontend build
+
+# 终端 1
+uv run --no-sync --project backend --env-file .env uvicorn backtest.api.main:app --host 127.0.0.1 --port 8000
+
+# 终端 2
+uv run --no-sync --project backend --env-file .env python -m backtest.jobs.worker
+
+# 终端 3
+BACKTEST_WEB_HOST=127.0.0.1 BACKTEST_API_UPSTREAM=127.0.0.1:8000 BACKTEST_WEB_ROOT="$PWD/frontend/dist" \
+  uv run --no-project --env-file .env caddy run --config deploy/Caddyfile
 ```
 
-分别在两个终端启动 API 和 Vite。Vite 将 `/api` 转发到本机 8000 端口。
+### 接入富途 OpenD
+
+共用 WorkBench 的 OpenD 时，在 `.env` 设置 `FUTU_OPEND_HOST=futu-opend`，将 `WORKBENCH_OPEND_NETWORK` 填为该容器所在网络（默认 `workbench_default`）。
 
 ```sh
-APP_ENV=dev uv run --locked --project backend uvicorn backtest.api.main:app --reload
-pnpm --dir frontend dev
+docker compose -f docker-compose.yml -f deploy/docker-compose.workbench-opend.yml up -d --build --wait
 ```
 
-开发环境的 API 文档位于 `/api/docs`。修改 API 后运行 `pnpm --dir frontend openapi:generate`，并提交生成的 TypeScript 声明。 [CI 检查](.github/workflows/ci.yml)
-
-## 回测引擎与原型对照
-
-Python 调用入口为 `backtest.engine.service.run_backtest`。默认使用 NautilusTrader，指定 `ENGINE=reference` 可运行参考引擎。 [引擎选型记录](docs/adr/0001-engine-choice.md)
+独立运行时设置 `FUTU_OPEND_HOST=opend`、`FUTU_ACCOUNT_ID` 和 `FUTU_ACCOUNT_PWD_MD5`。默认从同级 `../workbench/futu-opend` 构建，也可通过 `OPEND_BUILD_CONTEXT` 指定路径。行情端口留在 Docker 网络内，设备验证端口默认绑定宿主机 `127.0.0.1:22222`。
 
 ```sh
-node tools/prototype-golden/extract.mjs --check
-uv run --locked --project backend pytest backend/tests/engine \
-  --cov=backtest.engine --cov=backtest.results --cov-fail-under=90
+docker compose --profile opend up -d --build --wait
 ```
 
-运行 `node tools/prototype-golden/extract.mjs` 可从仓内 HTML 原型重新生成行情和期望结果。
+首次登录或更换设备时，按需用 Telnet 连接设备验证端口。等 `/api/health` 中的 `opend.status` 为 `ok` 后，可在工作台选择「富途」并提交已收盘区间的回测。 [WorkBench OpenD 说明](https://github.com/amaoworks/WorkBench/tree/main/futu-opend) · [数据恢复步骤](docs/restore-data.md)

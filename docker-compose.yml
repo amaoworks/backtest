@@ -1,25 +1,35 @@
+# 延用原 deploy/compose.yaml 的默认项目名和命名卷。
+name: deploy
+
 services:
   api:
-    build:
-      context: ../backend
+    image: ${APP_IMAGE:-backtest-backend:local}
+    build: &backend-build
+      context: .
+      target: backend
     environment: &backend
       APP_ENV: ${APP_ENV:-prod}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8080}
       DATA_DIR: /data
-      SESSION_SECRET: ${SESSION_SECRET:-dev-session-secret-must-be-32b-min}
+      SESSION_SECRET: ${SESSION_SECRET:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-backtest}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-backtest-secret}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       ALLOWLIST_FILE: /config/allowlist.yaml
       FUTU_OPEND_HOST: ${FUTU_OPEND_HOST:-opend}
       FUTU_OPEND_PORT: ${FUTU_OPEND_PORT:-11111}
       FUTU_RATE_LIMIT_PER_30S: ${FUTU_RATE_LIMIT_PER_30S:-50}
       FUTU_TIME_KEY_SEMANTICS: ${FUTU_TIME_KEY_SEMANTICS:-bar_start}
       ENGINE: ${ENGINE:-nautilus}
-    volumes:
+    volumes: &backend-volumes
       - backtest-data:/data
-      - ./allowlist.example.yaml:/config/allowlist.yaml:ro
+      - type: bind
+        source: ${ALLOWLIST_FILE:-./configs/allowlist.example.yaml}
+        target: /config/allowlist.yaml
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       test:
         - CMD
@@ -30,27 +40,26 @@ services:
       timeout: 3s
       retries: 12
   worker:
-    build:
-      context: ../backend
+    image: ${APP_IMAGE:-backtest-backend:local}
+    build: *backend-build
     command: ["/app/.venv/bin/python", "-m", "backtest.jobs.worker"]
     environment: *backend
-    volumes:
-      - backtest-data:/data
-      - ./allowlist.example.yaml:/config/allowlist.yaml:ro
+    volumes: *backend-volumes
     depends_on:
       api:
         condition: service_healthy
     stop_grace_period: 30s
   web:
+    image: ${WEB_IMAGE:-backtest-web:local}
     build:
-      context: ../frontend
+      context: .
+      target: web
     depends_on:
       api:
         condition: service_healthy
     ports:
       - "127.0.0.1:${WEB_PORT:-8080}:80"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
     healthcheck:
@@ -61,7 +70,7 @@ services:
   opend:
     profiles: ["opend"]
     build:
-      context: ../../workbench/futu-opend
+      context: ${OPEND_BUILD_CONTEXT:-../workbench/futu-opend}
     environment:
       FUTU_ACCOUNT_ID: ${FUTU_ACCOUNT_ID:-}
       FUTU_ACCOUNT_PWD_MD5: ${FUTU_ACCOUNT_PWD_MD5:-}

@@ -8,7 +8,10 @@ node_modules/
 dist/
 *.tsbuildinfo
 .env
-.env.local
+.env.*
+!.env.example
+*.local
+*.local.*
 playwright-report/
 test-results/
 backend/.e2e-data/

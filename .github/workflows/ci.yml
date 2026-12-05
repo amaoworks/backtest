@@ -39,7 +39,7 @@ jobs:
           uv run --locked ruff check .
           uv run --locked ruff format --check .
           uv run --locked pyright
-          node ../tools/prototype-golden/extract.mjs --check
+          node ../scripts/extract-prototype-golden.mjs --check
           uv run --locked pytest --cov=backtest.engine --cov=backtest.results --cov-fail-under=90
 
       - name: Verify frontend and API types
@@ -59,15 +59,15 @@ jobs:
 
       - name: Smoke test Docker Compose
         run: |
-          docker compose -p backtest-ci -f deploy/compose.yaml up --build -d --wait --wait-timeout 60
+          docker compose -p backtest-ci up --build -d --wait --wait-timeout 60
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/api/health |
             python3 -c 'import json, sys; body = json.load(sys.stdin); assert body["database"]["status"] == "ok"; assert "worker" in body and "opend" in body'
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/ > /dev/null
 
       - name: Show Compose logs on failure
         if: failure()
-        run: docker compose -p backtest-ci -f deploy/compose.yaml logs --no-color
+        run: docker compose -p backtest-ci logs --no-color
 
       - name: Stop Compose
         if: always()
-        run: docker compose -p backtest-ci -f deploy/compose.yaml down --volumes
+        run: docker compose -p backtest-ci down --volumes

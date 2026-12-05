@@ -120,9 +120,12 @@ flowchart LR
 
 ```text
 backtest/
+├── .env.example, Dockerfile, docker-compose.yml, dev.sh
 ├── MVP-PLAN.md
 ├── SPEC.md
+├── configs/allowlist.example.yaml
 ├── docs/
+│   ├── restore-data.md
 │   ├── prototype/backtest-workbench.html   # 原型（唯一权威副本）
 │   └── adr/                                 # 架构决策记录
 │       └── 0001-engine-choice.md            # 第 1 步产出
@@ -149,11 +152,10 @@ backtest/
 │   ├── package.json / pnpm-lock.yaml, vite.config.ts, tsconfig.json
 │   ├── src/{api,app,features/{setup,overview,review,history},charts,components,lib}
 │   └── tests/{unit,e2e}
-├── tools/prototype-golden/extract.mjs    # 从原型生成 golden 用例
+├── scripts/{backup-data.sh,extract-prototype-golden.mjs,start-backend.sh}
 └── deploy/
-    ├── compose.yaml, Caddyfile, .env.example
-    ├── allowlist.example.yaml
-    └── scripts/{backup.sh,restore.md}
+    ├── Caddyfile
+    └── docker-compose.workbench-opend.yml
 ```
 
 ### 4.2 技术栈与版本锁定
@@ -952,35 +954,7 @@ admins:                             # 可访问 /api/admin/*
 
 ### 14.1 Compose 拓扑
 
-```yaml
-# deploy/compose.yaml（示意）
-services:
-  web:
-    image: caddy:2
-    ports: ["443:443", "80:80"]
-    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, web-dist:/srv:ro, caddy-data:/data]
-    depends_on: [api]
-  api:
-    image: backtest-backend:${APP_VERSION}
-    command: uvicorn backtest.api.main:app --host 0.0.0.0 --port 8000 --proxy-headers
-    env_file: .env
-    volumes: [backtest-data:/data, ./allowlist.yaml:/config/allowlist.yaml:ro]
-    healthcheck: {test: ["CMD", "curl", "-fs", "http://localhost:8000/api/health"]}
-  worker:
-    image: backtest-backend:${APP_VERSION}
-    command: python -m backtest.jobs.worker
-    env_file: .env
-    volumes: [backtest-data:/data]
-    stop_grace_period: 30s
-  opend:                               # 可选：未复用 WorkBench OpenD 时启用
-    profiles: ["opend"]
-    build: ../../workbench/futu-opend  # 复用其 Dockerfile（OpenD 10.9.6908）
-    expose: ["11111"]                  # 不发布到宿主机
-    ports: ["127.0.0.1:22222:22222"]   # Telnet 仅本机，用于首次验证码
-volumes: {backtest-data: {}, caddy-data: {}, web-dist: {}}
-```
-
-- 前端在 CI 或构建阶段产出静态文件，由镜像或卷提供给 Caddy。
+- [根目录 Compose](docker-compose.yml) 使用两个构建目标。API 和 worker 共用后端镜像 `APP_IMAGE` 及 `backtest-data` 数据卷。Web 镜像 `WEB_IMAGE` 包含前端静态文件和 Caddy 配置，默认绑定宿主机 `127.0.0.1:8080`。
 - 若主机已有统一反向代理，则去掉 `web` 服务的端口映射，由现有代理转发到 Caddy 或直接转发到 `api` + 静态目录。
 - **OpenD 复用**：如复用 WorkBench 的 OpenD，需把 `api`/`worker` 接入其 Docker 网络，`FUTU_OPEND_HOST` 指向其服务名。注意额度与连接与 WorkBench 共享。
 
@@ -1011,8 +985,8 @@ volumes: {backtest-data: {}, caddy-data: {}, web-dist: {}}
 
 ### 14.4 备份与恢复
 
-- `deploy/scripts/backup.sh` 每日由宿主机 cron 执行：`sqlite3 /data/app.db ".backup '/backup/app-YYYYMMDD.db'"`，然后 `rsync` 同步 `results/ snapshots/ uploads/`（缓存可重建，不备份）。保留 14 天。
-- `restore.md`：停止 `api`/`worker` → 恢复数据库与目录并清空缓存 → 启动 → 抽查 3 个历史结果能打开、1 个能复跑，并用旧缓存区间提交一个新富途任务。
+- `scripts/backup-data.sh` 由宿主机 cron 每日执行。脚本备份 SQLite 数据库及 `results/`、`snapshots/` 和 `uploads/`，保留 14 天。
+- [恢复演练](docs/restore-data.md) 包括停服、恢复数据、清理缓存、重启及抽查历史结果。
 - 第 5 步必须完成一次恢复演练。
 
 ### 14.5 日志与监控
@@ -1042,7 +1016,7 @@ volumes: {backtest-data: {}, caddy-data: {}, web-dist: {}}
 
 ### 15.2 Golden 用例生成与比对
 
-**生成**：`tools/prototype-golden/extract.mjs`
+**生成**：`scripts/extract-prototype-golden.mjs`
 
 1. 读取 `docs/prototype/backtest-workbench.html`，截取 `<script>` 中从 `'use strict'` 到 `const palette` 之前的纯计算部分（行情生成、CSV 解析、指标、`simulate*`、`runBacktest`、`summarize`），在 Node `vm` 中执行，不需要 DOM。
 2. 导出样本：`daily.csv`（210 个交易日）、`intraday.csv`（20 个交易日 × 79 根，含原型的 `09:30` 开盘根）。注：引擎 golden 测试直接由样本构造 `Snapshot` 传入 `Engine.run()`（绕过富途/CSV 的 78 根 RTH 网格校验），以精确对齐原型。
@@ -1105,7 +1079,7 @@ volumes: {backtest-data: {}, caddy-data: {}, web-dist: {}}
 **任务**
 - [x] 按 §4.1 建立目录；初始化 uv、pnpm、ruff、pyright、eslint、prettier、pre-commit、CI。
 - [x] 锁定 NautilusTrader、futu-api（与 OpenD 10.9.x 兼容）、Lightweight Charts 5.x 等精确版本（见 [ADR 0000](./docs/adr/0000-dependency-baseline.md)）。
-- [x] `config.py`、日志、`/api/health` 实现；`deploy/compose.yaml` 骨架可 `docker compose up`。
+- [x] `config.py`、日志、`/api/health` 实现；根目录 `docker-compose.yml` 可用 `docker compose up` 启动。
 - [x] 原型已复制到 `docs/prototype/`，加入 `.gitattributes` 防止换行被改写。
 
 **验收**
@@ -1114,7 +1088,7 @@ volumes: {backtest-data: {}, caddy-data: {}, web-dist: {}}
 ### 第 1 步 · 回测规则与引擎（5 天，含决策门）
 
 **任务**
-- [x] `tools/prototype-golden/extract.mjs` 生成样本与 G01–G16 期望结果，提交入库。
+- [x] `scripts/extract-prototype-golden.mjs` 生成样本与 G01–G16 期望结果，提交入库。
 - [x] 实现 `engine/base.py` 接口与数据类、`strategies/` 参数 schema 与校验。
 - [x] 实现参考引擎（§8.2），通过全部 golden 与 S01–S13。
 - [x] 实现 `results/metrics.py`、`results/builder.py`，输出 §10.2 结果 JSON；验证可被原型 `parseResult` 读入。

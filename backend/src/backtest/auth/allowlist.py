@@ -21,7 +21,11 @@ class Allowlist:
 
 
 def load_allowlist(path: Path) -> Allowlist:
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError("准入名单 YAML 的顶层必须是映射。")
     users = raw.get("users") or []
     admins = raw.get("admins") or []
     return Allowlist(

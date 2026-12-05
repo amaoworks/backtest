@@ -24,7 +24,7 @@ from backtest.strategies.schemas import (
 from .samples import FIXTURES, prototype_snapshot
 
 EXTRACTOR = (
-    Path(__file__).resolve().parents[3] / "tools" / "prototype-golden" / "extract.mjs"
+    Path(__file__).resolve().parents[3] / "scripts" / "extract-prototype-golden.mjs"
 )
 CONTEXT = ResultContext("golden", "0.1.0", datetime(2026, 4, 6, tzinfo=UTC))
 

@@ -22,7 +22,6 @@ def _settings(tmp_path: Path, env: str) -> Settings:
     return Settings(
         app_env=env,  # type: ignore[arg-type]
         data_dir=tmp_path,
-        session_secret="x" * 32,
         public_url="http://testserver",
     )
 
@@ -49,6 +48,30 @@ async def test_development_exposes_openapi(tmp_path: Path) -> None:
         assert schema.status_code == 200
         assert "/api/health" in schema.json()["paths"]
         assert "/api/jobs" in schema.json()["paths"]
+
+
+@pytest.mark.parametrize(
+    ("session_secret", "client_secret", "missing"),
+    [
+        ("", "", "SESSION_SECRET"),
+        ("x" * 32, "", "OIDC_CLIENT_SECRET"),
+        ("x" * 32, "test-only", "ALLOWLIST_FILE"),
+    ],
+)
+def test_oidc_requires_configuration_before_creating_data(
+    tmp_path: Path, session_secret: str, client_secret: str, missing: str
+) -> None:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        oidc_issuer="https://id.example.test",
+        oidc_client_id="backtest",
+        oidc_client_secret=client_secret,
+        session_secret=session_secret,
+        allowlist_file=tmp_path / "missing.yaml",
+    )
+    with pytest.raises(RuntimeError, match=missing):
+        create_app(settings)
+    assert not settings.data_dir.exists()
 
 
 class _QuietQuote:

@@ -1,3 +1,4 @@
+import logging
 import signal
 import threading
 
@@ -228,6 +229,7 @@ def time_monotonic() -> float:
 
 def main() -> None:
     settings = Settings()
+    logging.basicConfig(level=settings.log_level)
     client = FutuQuoteClient(
         settings.futu_opend_host,
         settings.futu_opend_port,

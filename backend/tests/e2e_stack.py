@@ -17,8 +17,12 @@ from tests.api.oidc_provider import OidcProvider
 
 
 def main(data: Path) -> None:
+    web_port = int(os.environ.get("BACKTEST_DEV_WEB_PORT", "4173"))
+    api_port = int(os.environ.get("BACKTEST_DEV_API_PORT", "8000"))
     os.environ["ENGINE"] = "reference"
     os.environ["DATA_DIR"] = str(data / "store")
+    os.environ["OIDC_ISSUER"] = ""
+    os.environ["DATABASE_URL"] = ""
     from backtest.api.main import create_app
     from tests.api.test_platform import RecordingQuote
 
@@ -39,7 +43,8 @@ def main(data: Path) -> None:
     settings = Settings(
         app_env="dev",
         data_dir=data / "store",
-        public_url="http://127.0.0.1:4173",
+        database_url="",
+        public_url=f"http://127.0.0.1:{web_port}",
         session_secret="e" * 32,
         oidc_issuer=issuer,
         oidc_client_id="backtest",
@@ -53,7 +58,7 @@ def main(data: Path) -> None:
     worker = threading.Thread(target=serve, args=(settings, quote, stop), daemon=True)
     worker.start()
     try:
-        uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
+        uvicorn.run(app, host="127.0.0.1", port=api_port, log_level="warning")
     finally:
         stop.set()
         worker.join(5)

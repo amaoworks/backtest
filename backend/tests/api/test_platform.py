@@ -367,6 +367,7 @@ def test_limits_cancel_timeout_and_interrupt(
         public_url=base,
         session_secret="s" * 32,
         oidc_issuer=provider.issuer,
+        oidc_client_secret="backtest-secret",
         allowlist_file=allow,
         engine="reference",
         job_timeout_seconds=1,
@@ -641,6 +642,7 @@ def test_immediate_restart_requeues_a_fresh_running_job(
         public_url=base,
         session_secret="s" * 32,
         oidc_issuer=provider.issuer,
+        oidc_client_secret="backtest-secret",
         allowlist_file=allow,
         engine="reference",
     )
@@ -769,6 +771,7 @@ def test_global_queue_limit(tmp_path: Path, provider: OidcProvider) -> None:
         public_url=base,
         session_secret="s" * 32,
         oidc_issuer=provider.issuer,
+        oidc_client_secret="backtest-secret",
         allowlist_file=allow,
         max_active_jobs_per_user=30,
         max_queued_jobs=20,

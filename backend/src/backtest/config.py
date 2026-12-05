@@ -1,22 +1,23 @@
 from pathlib import Path
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore")
+    model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
 
     app_env: Literal["dev", "prod"] = "prod"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     engine: Literal["nautilus", "reference"] = "nautilus"
     public_url: str = "http://127.0.0.1:8080"
     data_dir: Path = Path("/data")
-    session_secret: str = "dev-session-secret-must-be-32b-min"
+    session_secret: str = Field(default="", repr=False)
     oidc_issuer: str = ""
     oidc_client_id: str = "backtest"
-    oidc_client_secret: str = "backtest-secret"
-    allowlist_file: Path = Path("deploy/allowlist.example.yaml")
+    oidc_client_secret: str = Field(default="", repr=False)
+    allowlist_file: Path = Path("configs/allowlist.example.yaml")
     futu_opend_host: str = "127.0.0.1"
     futu_opend_port: int = 11111
     futu_rate_limit_per_30s: int = 50

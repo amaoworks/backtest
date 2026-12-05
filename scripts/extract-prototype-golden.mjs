@@ -2,11 +2,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
 const prototype = readFileSync(
-  new URL("../../docs/prototype/backtest-workbench.html", import.meta.url),
+  new URL("../docs/prototype/backtest-workbench.html", import.meta.url),
   "utf8",
 );
 const fixtures = new URL(
-  "../../backend/tests/fixtures/prototype/",
+  "../backend/tests/fixtures/prototype/",
   import.meta.url,
 );
 const calculationStart = prototype.indexOf(
@@ -42,7 +42,8 @@ if (mode === "--parse") {
   functions.parseResult(readFileSync(0, "utf8"));
 } else {
   const check = mode === "--check";
-  if (mode && !check) throw new Error("用法: extract.mjs [--check|--parse]");
+  if (mode && !check)
+    throw new Error("用法: extract-prototype-golden.mjs [--check|--parse]");
   const { datasets, builtIns, runBacktest, summarize } = functions;
   const defaultSma = { fast: 10, slow: 30 };
   const defaultT = {
