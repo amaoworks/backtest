@@ -7,6 +7,7 @@
 - 引擎选型说明：[ADR 0001](docs/adr/0001-engine-choice.md)
 - 数据恢复步骤：[恢复演练](docs/restore-data.md)
 - CI 检查流程：[ci.yml](.github/workflows/ci.yml)
+- 镜像发布流程：[release.yml](.github/workflows/release.yml)
 
 ## 快速启动
 
@@ -103,14 +104,31 @@ FUTU_API_PRIVATE_KEY_FILE=/data/futu_api_ed25519.pem
 
 ### 使用 GHCR 镜像
 
-推送 `v1.2.3` 这类 Git 标签后，GitHub Actions 会构建并发布 `ghcr.io/amaoworks/backtest:v1.2.3`。从分支手动运行会发布 `sha-<完整提交哈希>` 标签。私有镜像需要先在部署主机登录 GHCR。[发布工作流](.github/workflows/release.yml)
+镜像仅由 GitHub Release 触发构建并发布到 GHCR（见下方 [发布流程](#发布流程)）：正式 Release `vX.Y.Z` 会同时推送 `ghcr.io/amaoworks/backtest:vX.Y.Z` 与 `ghcr.io/amaoworks/backtest:latest`；预发布（Pre-release）只推送对应版本标签，不更新 `latest`。私有镜像需要先在部署主机登录 GHCR。[发布工作流](.github/workflows/release.yml)
 
-在部署主机放好 `docker-compose.yml` 和 `.env`。在 `.env` 中将 `APP_IMAGE` 设为已发布的镜像标签，例如 `ghcr.io/amaoworks/backtest:v1.2.3`。富途私钥仍放在部署目录的 `./data` 中，或通过 `FUTU_API_PRIVATE_KEY_FILE` 指向容器内路径。
+在部署主机放好 `docker-compose.yml` 和 `.env`。在 `.env` 中将 `APP_IMAGE` 设为 `ghcr.io/amaoworks/backtest:latest`（或固定版本标签，例如 `ghcr.io/amaoworks/backtest:v0.1.0`）。富途 WebAPI 推荐在网页后台配置；若采用私钥文件兜底，可放在部署目录的 `./data` 中并通过 `FUTU_API_PRIVATE_KEY_FILE` 指向容器内路径。
 
 ```sh
 docker compose pull app
 docker compose up -d --no-build --wait app
 ```
+
+## 发布流程
+
+所有版本发布统一遵循以下流程，**只有发布 GitHub Release（`release: published`）才会触发构建和推送 GHCR 镜像**（单独推送 Git 标签、推送分支或保存 Draft Release 均不会触发镜像构建）：
+
+1. 确认 `main` 分支工作区干净且 CI 检查全部通过；若版本号变更，先同步更新 `backend/pyproject.toml`、`backend/src/backtest/config.py`（`app_version`）与 `frontend/package.json` 中的版本号并提交推送到 `main`。
+2. 创建并推送 SemVer 附注标签（格式 `vX.Y.Z`），然后发布对应的 GitHub Release：
+
+```sh
+git tag -a v0.1.0 -m "v0.1.0"
+git push origin v0.1.0
+gh release create v0.1.0 --title "v0.1.0" --generate-notes
+```
+
+   - 如需发布预发布版本（不覆盖 `latest`），添加 `--prerelease` 参数（例如 `v0.2.0-rc.1`）。
+3. 等待 [发布工作流](.github/workflows/release.yml) 构建完成，确认 `ghcr.io/amaoworks/backtest:vX.Y.Z`（以及正式版的 `latest`）已推送到 GHCR。
+4. 在部署主机执行 `docker compose pull app && docker compose up -d --no-build --wait app` 完成升级。
 
 ### 裸机运行
 
