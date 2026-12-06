@@ -12,6 +12,7 @@
 !frontend/src/**
 !frontend/public/
 !frontend/public/**
+!scripts/start-app.sh
 !scripts/start-backend.sh
 !deploy/Caddyfile
 **/__pycache__/

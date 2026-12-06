@@ -211,13 +211,7 @@ case "$mode" in
     fi
     case "$mode" in
       docker) exec "${compose[@]}" up --build -d --wait ;;
-      build)
-        if "$with_opend"; then
-          exec "${compose[@]}" build api worker web opend
-        else
-          exec "${compose[@]}" build api worker web
-        fi
-        ;;
+      build) exec "${compose[@]}" build ;;
       down) exec "${compose[@]}" down ;;
       opend) exec "${compose[@]}" up --build -d opend ;;
     esac

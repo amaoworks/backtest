@@ -58,7 +58,7 @@ chmod 600 .env
 
 ### 本地构建镜像（仅 CSV 模式）
 
-默认绑定宿主机 `127.0.0.1:8080`。健康接口返回数据库、worker 和 OpenD 的状态。
+默认只启动一个 `app` 容器，内含 Web、API 和 worker，绑定宿主机 `127.0.0.1:8080`。数据保存在当前目录 `./data` 中。健康接口返回数据库、worker 和 OpenD 的状态。
 
 ```sh
 ./dev.sh docker
@@ -66,7 +66,9 @@ curl --fail http://127.0.0.1:8080/api/health
 ./dev.sh down
 ```
 
-也可用 `./dev.sh build` 只构建镜像。Caddy 配置随 Web 镜像打包，修改后通过重新构建生效。
+也可用 `./dev.sh build` 只构建镜像。Caddy 配置随应用镜像打包，修改后通过重新构建生效。
+
+从原先的三容器部署升级时，先用 `docker compose down --remove-orphans` 停掉旧容器；若原先数据在命名卷 `backtest-data` 中，可迁移到当前目录 `./data` 后再启动。
 
 ### 一键启动含独立富途 OpenD 的完整部署
 
@@ -79,7 +81,7 @@ FUTU_ACCOUNT_ID=你的牛牛号
 FUTU_ACCOUNT_PWD_MD5=32位MD5
 ```
 
-2. 启动全套服务（`api` + `worker` + `web` + `opend`）：
+2. 启动应用容器和可选的 `opend` 容器。
 
 ```sh
 ./dev.sh docker --with-opend
@@ -93,12 +95,19 @@ docker compose --profile opend up -d --build --wait
 - 待 `/api/health` 中 `opend.status` 为 `ok` 后，即可在工作台选择「富途」提交已收盘区间的回测。
 - 本地 `./dev.sh` 调试时，也可以单独运行 `./dev.sh opend` 拉起自带 OpenD 容器（后端裸机默认连 `127.0.0.1:11111`）。
 
-### 使用远程镜像
+### 使用 GHCR 镜像
 
-在 `.env` 中将 `APP_IMAGE`、`WEB_IMAGE`（以及按需 `OPEND_IMAGE`）指向镜像仓库中已发布的同一版本。API 和 worker 共用 `APP_IMAGE`。
+推送 `v1.2.3` 这类 Git 标签后，GitHub Actions 会构建并发布 `ghcr.io/amaoworks/backtest:v1.2.3` 与 `ghcr.io/amaoworks/backtest-opend:v1.2.3`。从分支手动运行会发布 `sha-<完整提交哈希>` 标签。私有镜像需要先在部署主机登录 GHCR。[发布工作流](.github/workflows/release.yml)
+
+在部署主机放好 `docker-compose.yml` 和 `.env`。在 `.env` 中将 `APP_IMAGE`（以及按需 `OPEND_IMAGE`）设为已发布的镜像标签，例如 `ghcr.io/amaoworks/backtest:v1.2.3`。
 
 ```sh
-docker compose pull && docker compose up -d --no-build --wait
+docker compose pull app
+docker compose up -d --no-build --wait app
+
+# 如需同时运行富途 OpenD：
+docker compose --profile opend pull
+docker compose --profile opend up -d --no-build --wait
 ```
 
 ### 裸机运行

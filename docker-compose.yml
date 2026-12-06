@@ -1,10 +1,13 @@
 services:
-  api:
-    image: ${APP_IMAGE:-backtest-backend:local}
-    build: &backend-build
+  app:
+    image: ${APP_IMAGE:-backtest:local}
+    build:
       context: .
-      target: backend
-    environment: &backend
+      target: app
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
       APP_ENV: ${APP_ENV:-prod}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8080}
@@ -18,42 +21,22 @@ services:
       FUTU_RATE_LIMIT_PER_30S: ${FUTU_RATE_LIMIT_PER_30S:-50}
       FUTU_TIME_KEY_SEMANTICS: ${FUTU_TIME_KEY_SEMANTICS:-bar_start}
       ENGINE: ${ENGINE:-nautilus}
-    volumes: &backend-volumes
-      - backtest-data:/data
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    volumes:
+      - ./data:/data
     healthcheck:
       test:
         - CMD
         - /app/.venv/bin/python
         - -c
-        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"
-      interval: 5s
-      timeout: 3s
-      retries: 12
-  worker:
-    image: ${APP_IMAGE:-backtest-backend:local}
-    build: *backend-build
-    command: ["/app/.venv/bin/python", "-m", "backtest.jobs.worker"]
-    environment: *backend
-    volumes: *backend-volumes
-    depends_on:
-      api:
-        condition: service_healthy
-    stop_grace_period: 30s
-  web:
-    image: ${WEB_IMAGE:-backtest-web:local}
-    build:
-      context: .
-      target: web
-    depends_on:
-      api:
-        condition: service_healthy
-    ports:
-      - "127.0.0.1:${WEB_PORT:-8080}:80"
-    volumes:
-      - caddy-data:/data
-      - caddy-config:/config
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health"]
+        - |
+          import json
+          from urllib.request import urlopen
+
+          with urlopen('http://127.0.0.1:8080/api/health', timeout=2) as response:
+              health = json.load(response)
+          assert all(health[name]['status'] == 'ok' for name in ('database', 'worker'))
       interval: 5s
       timeout: 3s
       retries: 12
@@ -62,6 +45,7 @@ services:
     image: ${OPEND_IMAGE:-backtest-opend:local}
     build:
       context: ./futu-opend
+    restart: unless-stopped
     environment:
       FUTU_ACCOUNT_ID: ${FUTU_ACCOUNT_ID:-}
       FUTU_ACCOUNT_PWD_MD5: ${FUTU_ACCOUNT_PWD_MD5:-}
@@ -78,8 +62,5 @@ services:
       - opend-data:/home/futu/.com.futunn.FutuOpenD
 
 volumes:
-  backtest-data:
-  caddy-data:
-  caddy-config:
   opend-bin:
   opend-data:
