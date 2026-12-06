@@ -139,10 +139,11 @@ class Worker(Base):
     started_at: Mapped[datetime]
     heartbeat_at: Mapped[datetime]
     version: Mapped[str | None]
-    opend_status: Mapped[str | None]
+    futu_status: Mapped[str | None]
+    futu_detail: Mapped[str | None] = mapped_column(default=None)
     quota_used: Mapped[int | None]
     quota_remaining: Mapped[int | None]
-    opend_checked_at: Mapped[datetime | None]
+    futu_checked_at: Mapped[datetime | None]
 
 
 class AuditLog(Base):
@@ -187,4 +188,19 @@ class SavedStrategy(Base):
     fee_bps: Mapped[float]
     slippage_bps: Mapped[float]
     created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+
+class FutuSetting(Base):
+    __tablename__ = "futu_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    api_base: Mapped[str]
+    api_key: Mapped[str]
+    encrypted_private_key: Mapped[str | None] = mapped_column(Text, default=None)
+    sign_alg: Mapped[str] = mapped_column(default="Ed25519")
+    rate_limit_per_30s: Mapped[int] = mapped_column(default=40)
+    time_key_semantics: Mapped[str] = mapped_column(default="bar_start")
+    version: Mapped[int] = mapped_column(default=1)
+    updated_by: Mapped[str | None] = mapped_column(default=None)
     updated_at: Mapped[datetime]

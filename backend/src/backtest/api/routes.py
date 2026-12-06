@@ -6,7 +6,7 @@ import re
 import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlencode
@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backtest.clock import (
     ABSOLUTE_SESSION,
+    FUTU_HEALTH,
     IDLE_SESSION,
     WORKER_HEALTH,
     isoformat,
@@ -27,12 +28,24 @@ from backtest.clock import (
 from backtest.config import Settings
 from backtest.data.csv_import import parse_csv
 from backtest.data.errors import DataError
+from backtest.data.futu_config import (
+    EffectiveFutuConfig,
+    build_futu_client,
+    can_encrypt_private_key,
+    decrypt_private_key,
+    encrypt_private_key,
+    load_effective_futu_config,
+    normalize_api_base,
+    public_futu_config,
+    validate_private_key_pem,
+)
 from backtest.data.parquet_io import write_bars
 from backtest.data.snapshot import Adjustment, Snapshot
 from backtest.data.symbols import CATALOG_BY_CODE, normalize_us_symbol, search_catalog
 from backtest.db.models import (
     AuditLog,
     CoverageSegment,
+    FutuSetting,
     Job,
     ResultRecord,
     SavedStrategy,
@@ -104,6 +117,31 @@ class SavedStrategyIn(BaseModel):
     fee_bps: Annotated[float, Field(ge=0, le=100)] = 1
     slippage_bps: Annotated[float, Field(ge=0, le=100)] = 2
     strategy: dict[str, object]
+
+
+class AdminFutuConfigIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_base: Annotated[str, Field(min_length=1, max_length=256)] = (
+        "https://webapi.futunn.com"
+    )
+    api_key: Annotated[str | None, Field(max_length=256)] = None
+    private_key_pem: Annotated[str | None, Field(max_length=16384)] = None
+    clear_private_key: bool = False
+    sign_alg: Literal["Ed25519", "RSA-SHA256"] = "Ed25519"
+    rate_limit_per_30s: Annotated[int, Field(ge=1, le=100)] = 40
+    time_key_semantics: Literal["bar_start", "bar_end"] = "bar_start"
+
+
+class AdminFutuTestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_base: Annotated[str | None, Field(max_length=256)] = None
+    api_key: Annotated[str | None, Field(max_length=256)] = None
+    private_key_pem: Annotated[str | None, Field(max_length=16384)] = None
+    clear_private_key: bool = False
+    sign_alg: Literal["Ed25519", "RSA-SHA256"] | None = None
+    rate_limit_per_30s: Annotated[int | None, Field(ge=1, le=100)] = None
 
 
 def _factory(request: Request) -> sessionmaker[Session]:
@@ -266,6 +304,8 @@ async def auth_callback(request: Request) -> Response:
     username = str(info.get("preferred_username") or "")
     name = str(info.get("name") or username or sub)
     email = info.get("email")
+    groups = _extract_groups(info, token)
+    role = "admin" if bool(settings.admin_groups() & groups) else "user"
     now = utcnow()
     user_id = new_id()
     with session_scope(_factory(request)) as session:
@@ -280,6 +320,7 @@ async def auth_callback(request: Request) -> Response:
                 username=username or None,
                 email=str(email) if email else None,
                 display_name=name,
+                role=role,
                 created_at=now,
                 last_login_at=now,
             )
@@ -289,6 +330,7 @@ async def auth_callback(request: Request) -> Response:
             user.username = username or user.username
             user.display_name = name
             user.email = str(email) if email else user.email
+            user.role = role
             user.last_login_at = now
         user_id = user.id
         raw = secrets.token_urlsafe(32)
@@ -507,15 +549,15 @@ def delete_saved_strategy(preset_id: str, request: Request) -> dict[str, bool]:
     return {"deleted": True}
 
 
-def _opend_online(session: Session) -> bool:
+def _futu_online(session: Session) -> bool:
     worker = session.scalar(
         select(Worker).order_by(Worker.heartbeat_at.desc()).limit(1)
     )
     return bool(
         worker is not None
-        and worker.opend_status == "ok"
-        and worker.opend_checked_at is not None
-        and utcnow() - worker.opend_checked_at <= timedelta(seconds=60)
+        and worker.futu_status == "ok"
+        and worker.futu_checked_at is not None
+        and utcnow() - worker.futu_checked_at <= FUTU_HEALTH
     )
 
 
@@ -653,7 +695,7 @@ def import_watchlist(body: WatchlistImportIn, request: Request) -> dict[str, obj
                 select(UserSymbol).where(UserSymbol.owner_id == user.id)
             ).all()
         }
-        opend_ok = _opend_online(session)
+        futu_ok = _futu_online(session)
         now = utcnow()
         for code in normalized_codes:
             if code in existing:
@@ -663,7 +705,7 @@ def import_watchlist(body: WatchlistImportIn, request: Request) -> dict[str, obj
             name = catalog_entry.name if catalog_entry else code
             stock_type = catalog_entry.stock_type if catalog_entry else "STOCK"
             listing_date: str | None = None
-            if catalog_entry is None and opend_ok:
+            if catalog_entry is None and futu_ok:
                 try:
                     info = request.app.state.quote_client.symbol(code)
                     name = info.name
@@ -1371,31 +1413,317 @@ def compare_jobs(request: Request, a: str, b: str) -> dict[str, object]:
     return {**decision, "overview": right_overview if decision["overlay"] else []}
 
 
-@router.get("/api/admin/futu", operation_id="adminFutu")
-def admin_futu(request: Request) -> dict[str, object]:
+def _extract_groups(info: dict[str, Any], token: dict[str, Any]) -> set[str]:
+    raw = info.get("groups")
+    if raw is None:
+        raw = token.get("groups")
+    if isinstance(raw, str):
+        return {part for part in re.split(r"[\s,]+", raw.strip()) if part}
+    if isinstance(raw, list | tuple | set):
+        return {str(item).strip() for item in raw if str(item).strip()}
+    return set()
+
+
+def _require_admin(request: Request) -> Principal:
     user = principal(request)
     if user.role != "admin" or user.issuer != _settings(request).oidc_issuer:
         raise ApiError(403, "NOT_ALLOWED", "需要管理员权限。")
-    with session_scope(_factory(request)) as session:
-        worker = session.scalar(
-            select(Worker).order_by(Worker.heartbeat_at.desc()).limit(1)
-        )
-        if worker is None:
-            return {"connected": False, "used_quota": None, "remaining_quota": None}
+    return user
+
+
+def _admin_futu_response(session: Session, settings: Settings) -> dict[str, object]:
+    worker = session.scalar(
+        select(Worker).order_by(Worker.heartbeat_at.desc()).limit(1)
+    )
+    effective = load_effective_futu_config(session, settings)
+    config = public_futu_config(effective, settings)
+    if worker is None:
         return {
-            "connected": worker.opend_status == "ok",
-            "used_quota": worker.quota_used,
-            "remaining_quota": worker.quota_remaining,
-            "checked_at": isoformat(worker.opend_checked_at),
+            "connected": False,
+            "used_quota": None,
+            "remaining_quota": None,
+            "checked_at": None,
+            "detail": effective.decrypt_error or "没有 worker 心跳",
+            "config": config,
         }
+    now = utcnow()
+    fresh_ok = bool(
+        worker.futu_status == "ok"
+        and worker.futu_checked_at is not None
+        and now - worker.futu_checked_at <= FUTU_HEALTH
+    )
+    return {
+        "connected": fresh_ok,
+        "used_quota": worker.quota_used,
+        "remaining_quota": worker.quota_remaining,
+        "checked_at": isoformat(worker.futu_checked_at),
+        "detail": None if fresh_ok else (worker.futu_detail or "富途行情暂不可用"),
+        "config": config,
+    }
+
+
+def _env_private_key_pem(effective: EffectiveFutuConfig) -> str:
+    if effective.private_key_pem:
+        return effective.private_key_pem
+    if effective.private_key_file:
+        try:
+            return Path(effective.private_key_file).read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+    return ""
+
+
+@router.get("/api/admin/futu", operation_id="adminFutu")
+def admin_futu(request: Request) -> dict[str, object]:
+    _require_admin(request)
+    settings = _settings(request)
+    with session_scope(_factory(request)) as session:
+        return _admin_futu_response(session, settings)
+
+
+@router.put("/api/admin/futu/config", operation_id="updateAdminFutuConfig")
+def update_admin_futu_config(
+    body: AdminFutuConfigIn, request: Request
+) -> dict[str, object]:
+    user = _require_admin(request)
+    settings = _settings(request)
+    try:
+        api_base = normalize_api_base(body.api_base)
+    except DataError as error:
+        raise ApiError(422, error.code, str(error), {"field": "api_base"}) from error
+    with session_scope(_factory(request)) as session:
+        current = load_effective_futu_config(session, settings)
+        row = session.get(FutuSetting, 1)
+        api_key = (
+            body.api_key.strip()
+            if body.api_key is not None and body.api_key.strip()
+            else current.api_key
+        )
+        encrypted_key: str | None
+        key_updated = False
+        if body.clear_private_key:
+            encrypted_key = None
+            key_updated = True
+        elif body.private_key_pem is not None and body.private_key_pem.strip():
+            try:
+                valid_pem = validate_private_key_pem(
+                    body.private_key_pem, body.sign_alg
+                )
+                encrypted_key = encrypt_private_key(valid_pem, settings)
+            except DataError as error:
+                raise ApiError(
+                    422, error.code, str(error), {"field": "private_key_pem"}
+                ) from error
+            key_updated = True
+        elif row is not None and row.encrypted_private_key:
+            try:
+                existing_pem = decrypt_private_key(row.encrypted_private_key, settings)
+                validate_private_key_pem(existing_pem, body.sign_alg)
+            except DataError as error:
+                raise ApiError(
+                    422,
+                    "VALIDATION_ERROR",
+                    str(error),
+                    {"field": "sign_alg"},
+                ) from error
+            encrypted_key = row.encrypted_private_key
+        else:
+            carried = _env_private_key_pem(current)
+            if carried and can_encrypt_private_key(settings):
+                try:
+                    valid_pem = validate_private_key_pem(carried, body.sign_alg)
+                    encrypted_key = encrypt_private_key(valid_pem, settings)
+                except DataError as error:
+                    raise ApiError(
+                        422,
+                        "VALIDATION_ERROR",
+                        str(error),
+                        {"field": "sign_alg"},
+                    ) from error
+            else:
+                encrypted_key = None
+
+        now = utcnow()
+        actor = user.username or user.display_name or user.id
+        if row is None:
+            row = FutuSetting(
+                id=1,
+                api_base=api_base,
+                api_key=api_key,
+                encrypted_private_key=encrypted_key,
+                sign_alg=body.sign_alg,
+                rate_limit_per_30s=body.rate_limit_per_30s,
+                time_key_semantics=body.time_key_semantics,
+                version=1,
+                updated_by=actor,
+                updated_at=now,
+            )
+            session.add(row)
+        else:
+            row.api_base = api_base
+            row.api_key = api_key
+            row.encrypted_private_key = encrypted_key
+            row.sign_alg = body.sign_alg
+            row.rate_limit_per_30s = body.rate_limit_per_30s
+            row.time_key_semantics = body.time_key_semantics
+            row.version += 1
+            row.updated_by = actor
+            row.updated_at = now
+        session.flush()
+        audit(
+            session,
+            user.id,
+            "futu_config_update",
+            "futu_settings",
+            {
+                "api_base": api_base,
+                "sign_alg": body.sign_alg,
+                "rate_limit_per_30s": body.rate_limit_per_30s,
+                "time_key_semantics": body.time_key_semantics,
+                "private_key_updated": key_updated,
+                "private_key_cleared": body.clear_private_key,
+            },
+            _client_ip(request),
+        )
+        return _admin_futu_response(session, settings)
+
+
+@router.delete("/api/admin/futu/config", operation_id="resetAdminFutuConfig")
+def reset_admin_futu_config(request: Request) -> dict[str, object]:
+    user = _require_admin(request)
+    settings = _settings(request)
+    with session_scope(_factory(request)) as session:
+        row = session.get(FutuSetting, 1)
+        if row is not None:
+            session.delete(row)
+            session.flush()
+            audit(
+                session,
+                user.id,
+                "futu_config_reset",
+                "futu_settings",
+                None,
+                _client_ip(request),
+            )
+        return _admin_futu_response(session, settings)
+
+
+@router.post("/api/admin/futu/test", operation_id="testAdminFutuConfig")
+def test_admin_futu_config(
+    request: Request, body: AdminFutuTestIn | None = None
+) -> dict[str, object]:
+    _require_admin(request)
+    settings = _settings(request)
+    draft = body or AdminFutuTestIn()
+    with session_scope(_factory(request)) as session:
+        current = load_effective_futu_config(session, settings)
+    try:
+        api_base = (
+            normalize_api_base(draft.api_base)
+            if draft.api_base is not None and draft.api_base.strip()
+            else current.api_base
+        )
+    except DataError as error:
+        raise ApiError(422, error.code, str(error), {"field": "api_base"}) from error
+    sign_alg = draft.sign_alg or current.sign_alg
+    api_key = (
+        draft.api_key.strip()
+        if draft.api_key is not None and draft.api_key.strip()
+        else current.api_key
+    )
+    rate_limit = draft.rate_limit_per_30s or current.rate_limit_per_30s
+    has_override = any(
+        [
+            draft.api_base is not None and draft.api_base.strip() != current.api_base,
+            draft.api_key is not None and bool(draft.api_key.strip()),
+            draft.private_key_pem is not None and bool(draft.private_key_pem.strip()),
+            draft.clear_private_key,
+            draft.sign_alg is not None and draft.sign_alg != current.sign_alg,
+            draft.rate_limit_per_30s is not None
+            and draft.rate_limit_per_30s != current.rate_limit_per_30s,
+        ]
+    )
+    if draft.clear_private_key:
+        private_key_pem = ""
+        private_key_file = ""
+    elif draft.private_key_pem is not None and draft.private_key_pem.strip():
+        try:
+            private_key_pem = validate_private_key_pem(draft.private_key_pem, sign_alg)
+        except DataError as error:
+            raise ApiError(
+                422, error.code, str(error), {"field": "private_key_pem"}
+            ) from error
+        private_key_file = ""
+    else:
+        if current.decrypt_error:
+            return {
+                "ok": False,
+                "code": "DATA_SOURCE_UNAVAILABLE",
+                "message": current.decrypt_error,
+            }
+        private_key_pem = current.private_key_pem
+        private_key_file = current.private_key_file
+
+    candidate = EffectiveFutuConfig(
+        source=current.source,
+        version=current.version,
+        api_base=api_base,
+        api_key=api_key,
+        private_key_pem=private_key_pem,
+        private_key_file=private_key_file,
+        sign_alg=sign_alg,
+        rate_limit_per_30s=rate_limit,
+        time_key_semantics=current.time_key_semantics,
+        has_private_key=bool(private_key_pem or private_key_file),
+        private_key_source=current.private_key_source,
+        updated_at=current.updated_at,
+        updated_by=current.updated_by,
+    )
+    test_sender = getattr(request.app.state, "futu_test_sender", None)
+    client = build_futu_client(
+        candidate,
+        sender=test_sender,
+        sync_clock=False if test_sender is not None else None,
+    )
+    try:
+        quota = client.quota()
+    except DataError as error:
+        return {"ok": False, "code": error.code, "message": str(error)}
+    except Exception:
+        logger.warning("Admin Futu connection test failed", exc_info=True)
+        return {
+            "ok": False,
+            "code": "DATA_SOURCE_UNAVAILABLE",
+            "message": "富途行情连接测试失败。",
+        }
+    finally:
+        client.close()
+
+    if not has_override:
+        with session_scope(_factory(request)) as session:
+            worker = session.scalar(
+                select(Worker).order_by(Worker.heartbeat_at.desc()).limit(1)
+            )
+            if worker is not None:
+                worker.futu_status = "ok"
+                worker.futu_detail = None
+                worker.futu_checked_at = utcnow()
+                worker.quota_used = quota.used
+                worker.quota_remaining = quota.remaining
+    return {
+        "ok": True,
+        "used_quota": quota.used,
+        "remaining_quota": quota.remaining,
+        "message": f"连接成功，历史 K 线额度已用 {quota.used} / 剩余 {quota.remaining}。",
+    }
 
 
 def health_payload(request: Request) -> tuple[int, dict[str, object]]:
     database = "ok"
     worker_status = "down"
     worker_detail = "没有 worker 心跳"
-    opend_status = "down"
-    opend_detail = "尚未检查富途行情"
+    futu_status = "down"
+    futu_detail: str | None = "尚未检查富途行情"
     try:
         with session_scope(_factory(request)) as session:
             session.scalar(select(func.count()).select_from(User))
@@ -1410,14 +1738,16 @@ def health_payload(request: Request) -> tuple[int, dict[str, object]]:
                 else:
                     worker_detail = "worker 心跳超时"
                 if (
-                    worker.opend_status == "ok"
-                    and worker.opend_checked_at
-                    and now - worker.opend_checked_at <= timedelta(seconds=60)
+                    worker.futu_status == "ok"
+                    and worker.futu_checked_at
+                    and now - worker.futu_checked_at <= FUTU_HEALTH
                 ):
-                    opend_status = "ok"
-                    opend_detail = None
-                elif worker.opend_status:
-                    opend_detail = "富途行情暂不可用"
+                    futu_status = "ok"
+                    futu_detail = None
+                elif worker.futu_checked_at is None:
+                    futu_detail = worker.futu_detail or "尚未检查富途行情"
+                else:
+                    futu_detail = worker.futu_detail or "富途行情暂不可用"
     except Exception:
         logger.warning("Health check database query failed", exc_info=True)
         database = "down"
@@ -1429,6 +1759,6 @@ def health_payload(request: Request) -> tuple[int, dict[str, object]]:
             "detail": None if database == "ok" else "数据库不可用",
         },
         "worker": {"status": worker_status, "detail": worker_detail},
-        "futu": {"status": opend_status, "detail": opend_detail},
+        "futu": {"status": futu_status, "detail": futu_detail},
     }
     return (200 if database == "ok" else 503), body

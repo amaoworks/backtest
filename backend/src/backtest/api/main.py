@@ -13,7 +13,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from backtest.api.errors import ApiError, error_response
 from backtest.api.routes import health_payload, router
 from backtest.config import Settings
-from backtest.data.futu_client import FutuQuoteClient, HistoryClient
+from backtest.data.futu_client import HistoryClient
+from backtest.data.futu_config import ManagedFutuClient
 from backtest.db.migrate import upgrade_database
 from backtest.db.session import make_session_factory
 
@@ -48,7 +49,7 @@ def _oauth(settings: Settings) -> OAuth:
         client_id=settings.oidc_client_id,
         client_secret=settings.oidc_client_secret,
         client_kwargs={
-            "scope": "openid profile email",
+            "scope": "openid profile email groups",
             "token_endpoint_auth_method": "client_secret_post",
             "code_challenge_method": "S256",
         },
@@ -76,7 +77,13 @@ def create_app(
         prepare_runtime(settings)
         app.state.sessions = make_session_factory(settings.sqlite_url())
         logger.info("Backtest API started (APP_ENV=%s)", settings.app_env)
-        yield
+        try:
+            yield
+        finally:
+            if quote_client is None:
+                close = getattr(app.state.quote_client, "close", None)
+                if callable(close):
+                    close()
 
     prepare_runtime(settings)
     dev = settings.app_env == "dev"
@@ -90,13 +97,8 @@ def create_app(
     )
     app.state.settings = settings
     app.state.sessions = make_session_factory(settings.sqlite_url())
-    app.state.quote_client = quote_client or FutuQuoteClient(
-        api_base=settings.futu_api_base,
-        api_key=settings.futu_api_key,
-        private_key_pem=settings.futu_api_private_key,
-        private_key_file=settings.futu_api_private_key_file,
-        sign_alg=settings.futu_api_sign_alg,
-        rate_limit=settings.futu_rate_limit_per_30s,
+    app.state.quote_client = quote_client or ManagedFutuClient(
+        app.state.sessions, settings
     )
     app.state.oauth = oauth
     app.add_middleware(
@@ -110,7 +112,7 @@ def create_app(
     app.middleware("http")(_csrf(settings))
     app.include_router(router)
 
-    @app.get("/api/health", operation_id="getHealth")
+    @app.get("/api/health", operation_id="getHealth", response_model=HealthResponse)
     def get_health(request: Request) -> JSONResponse:
         status, body = health_payload(request)
         return JSONResponse(body, status_code=status)

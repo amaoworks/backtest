@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     oidc_issuer: str = ""
     oidc_client_id: str = "backtest"
     oidc_client_secret: str = Field(default="", repr=False)
+    oidc_admin_groups: str = ""
+    config_encryption_key: str = Field(default="", repr=False)
     futu_api_base: str = "https://webapi.futunn.com"
     futu_api_key: str = Field(default="", repr=False)
     futu_api_private_key: str = Field(default="", repr=False)
@@ -37,6 +39,11 @@ class Settings(BaseSettings):
         if self.database_url:
             return self.database_url
         return f"sqlite:///{self.data_dir / 'app.db'}"
+
+    def admin_groups(self) -> frozenset[str]:
+        return frozenset(
+            item.strip() for item in self.oidc_admin_groups.split(",") if item.strip()
+        )
 
 
 def load_settings() -> Settings:

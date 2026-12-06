@@ -44,18 +44,20 @@ class TokenBucket:
         self.window_seconds = window_seconds
         self._monotonic = monotonic
         self._sleep = sleep
+        self._lock = threading.Lock()
         self._stamps: deque[float] = deque()
 
     def acquire(self, stop: threading.Event | None = None) -> None:
         while True:
             _check_stop(stop)
-            now = self._monotonic()
-            while self._stamps and now - self._stamps[0] >= self.window_seconds:
-                self._stamps.popleft()
-            if len(self._stamps) < self.limit:
-                self._stamps.append(now)
-                return
-            delay = self.window_seconds - (now - self._stamps[0])
+            with self._lock:
+                now = self._monotonic()
+                while self._stamps and now - self._stamps[0] >= self.window_seconds:
+                    self._stamps.popleft()
+                if len(self._stamps) < self.limit:
+                    self._stamps.append(now)
+                    return
+                delay = self.window_seconds - (now - self._stamps[0])
             if stop is None:
                 self._sleep(delay)
             else:
@@ -152,6 +154,13 @@ class FutuQuoteClient:
         self._symbol_cache: dict[str, tuple[float, SymbolInfo]] = {}
         self._symbol_ttl_seconds = 300.0
         self._monotonic = monotonic
+
+    @property
+    def configured(self) -> bool:
+        return bool(
+            self._api_key
+            and (self._private_key_pem.strip() or self._private_key_file.strip())
+        )
 
     def history_rows(
         self,
@@ -278,8 +287,9 @@ class FutuQuoteClient:
         return info
 
     def close(self) -> None:
-        http = self._http
-        self._http = None
+        with self._lock:
+            http = self._http
+            self._http = None
         if http is not None:
             http.close()
 
@@ -293,6 +303,7 @@ class FutuQuoteClient:
     ) -> dict[str, object]:
         delay = 1.0
         last: Exception | None = None
+        last_result: HttpResult | None = None
         resynced = False
         for _attempt in range(3):
             _check_stop(stop)
@@ -304,9 +315,11 @@ class FutuQuoteClient:
                 raise
             except Exception as error:
                 last = error
+                last_result = None
                 self._wait(delay, stop)
                 delay *= 2
                 continue
+            last_result = result
             kind = _classify(result)
             if kind == "ok":
                 if not isinstance(result.payload, dict):
@@ -314,16 +327,21 @@ class FutuQuoteClient:
                         "DATA_SOURCE_UNAVAILABLE", "富途返回了无法解析的响应。"
                     )
                 return cast(dict[str, object], result.payload)
+            if kind == "clock":
+                if self._sync_clock and not resynced:
+                    with self._lock:
+                        self._clock_ready = False
+                    resynced = True
+                    continue
+                raise _failure(result)
             if kind == "retry":
                 _ret, err_code, _message = _error_parts(result.payload)
                 self._wait(_retry_seconds(result.headers, err_code, delay), stop)
                 delay *= 2
-                if not resynced and _clock_rejected(result):
-                    self._clock_ready = False
-                    resynced = True
-                last = DataError("DATA_SOURCE_UNAVAILABLE", "富途行情服务暂不可用")
                 continue
             raise _failure(result)
+        if last_result is not None:
+            raise _failure(last_result)
         raise DataError("DATA_SOURCE_UNAVAILABLE", "富途行情服务暂不可用") from last
 
     def _signed(
@@ -335,7 +353,9 @@ class FutuQuoteClient:
     ) -> HttpResult:
         query_string = urlencode(query, quote_via=quote)
         body_part = "" if body is None else hashlib.sha256(body).hexdigest()
-        timestamp = str(int(self._clock() * 1000) + self._offset_ms)
+        with self._lock:
+            offset_ms = self._offset_ms
+        timestamp = str(int(self._clock() * 1000) + offset_ms)
         nonce = secrets.token_hex(16)
         message = "\n".join((timestamp, method, path, query_string, body_part)).encode()
         headers = {
@@ -361,56 +381,71 @@ class FutuQuoteClient:
         return base64.b64encode(raw).decode("ascii")
 
     def _private_key(self) -> ed25519.Ed25519PrivateKey | rsa.RSAPrivateKey:
-        if self._key is not None:
-            return self._key
-        pem = self._private_key_pem.strip()
-        if not pem and self._private_key_file:
-            try:
-                pem = Path(self._private_key_file).read_text(encoding="utf-8").strip()
-            except OSError as error:
+        with self._lock:
+            if self._key is not None:
+                return self._key
+            pem = self._private_key_pem.strip()
+            if not pem and self._private_key_file:
+                try:
+                    pem = (
+                        Path(self._private_key_file).read_text(encoding="utf-8").strip()
+                    )
+                except OSError as error:
+                    raise DataError(
+                        "DATA_SOURCE_UNAVAILABLE", "无法读取富途 WebAPI 私钥。"
+                    ) from error
+            if not self._api_key or not pem:
                 raise DataError(
-                    "DATA_SOURCE_UNAVAILABLE", "无法读取富途 WebAPI 私钥。"
+                    "DATA_SOURCE_UNAVAILABLE", "未配置富途 WebAPI 的 AppKey 或私钥。"
+                )
+            if "\n" not in pem and "\\n" in pem:
+                pem = pem.replace("\\r\\n", "\n").replace("\\n", "\n")
+            try:
+                loaded = serialization.load_pem_private_key(pem.encode(), password=None)
+            except (ValueError, TypeError) as error:
+                raise DataError(
+                    "DATA_SOURCE_UNAVAILABLE", "富途 WebAPI 私钥无法解析。"
                 ) from error
-        if not self._api_key or not pem:
-            raise DataError(
-                "DATA_SOURCE_UNAVAILABLE", "未配置富途 WebAPI 的 AppKey 或私钥。"
-            )
-        try:
-            loaded = serialization.load_pem_private_key(pem.encode(), password=None)
-        except (ValueError, TypeError) as error:
-            raise DataError(
-                "DATA_SOURCE_UNAVAILABLE", "富途 WebAPI 私钥无法解析。"
-            ) from error
-        if self._sign_alg == "Ed25519" and isinstance(
-            loaded, ed25519.Ed25519PrivateKey
-        ):
-            self._key = loaded
-            return loaded
-        if self._sign_alg == "RSA-SHA256" and isinstance(loaded, rsa.RSAPrivateKey):
-            self._key = loaded
-            return loaded
-        raise DataError("DATA_SOURCE_UNAVAILABLE", "签名算法与私钥类型不一致。")
+            if self._sign_alg == "Ed25519" and isinstance(
+                loaded, ed25519.Ed25519PrivateKey
+            ):
+                self._key = loaded
+                return loaded
+            if self._sign_alg == "RSA-SHA256" and isinstance(loaded, rsa.RSAPrivateKey):
+                self._key = loaded
+                return loaded
+            raise DataError("DATA_SOURCE_UNAVAILABLE", "签名算法与私钥类型不一致。")
 
     def _ensure_clock(self, stop: threading.Event | None) -> None:
-        if self._clock_ready or not self._sync_clock:
-            return
+        with self._lock:
+            if self._clock_ready or not self._sync_clock:
+                return
         _check_stop(stop)
         url = f"{self.api_base}/api/v1.0/server-time"
         try:
             result = self._sender("GET", url, {"Accept": "application/json"}, None)
         except Exception:
             logger.warning("futu server time sync failed", exc_info=True)
-            self._clock_ready = True
+            with self._lock:
+                self._clock_ready = True
             return
-        self._clock_ready = True
         if result.status != 200 or not isinstance(result.payload, dict):
+            logger.warning("futu server time sync returned status %s", result.status)
+            with self._lock:
+                self._clock_ready = True
             return
         raw = cast(dict[str, object], result.payload).get("server_time_ms")
         try:
             server_ms = int(str(raw))
         except (TypeError, ValueError):
+            logger.warning("futu server time sync payload unparseable")
+            with self._lock:
+                self._clock_ready = True
             return
-        self._offset_ms = server_ms - int(self._clock() * 1000)
+        offset_ms = server_ms - int(self._clock() * 1000)
+        with self._lock:
+            self._offset_ms = offset_ms
+            self._clock_ready = True
 
     def _http_send(
         self,
@@ -419,9 +454,11 @@ class FutuQuoteClient:
         headers: Mapping[str, str],
         body: bytes | None,
     ) -> HttpResult:
-        if self._http is None:
-            self._http = httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0))
-        response = self._http.request(method, url, headers=dict(headers), content=body)
+        with self._lock:
+            if self._http is None:
+                self._http = httpx.Client(timeout=httpx.Timeout(15.0, connect=5.0))
+            http = self._http
+        response = http.request(method, url, headers=dict(headers), content=body)
         try:
             payload = cast(object, response.json())
         except ValueError:
@@ -533,11 +570,11 @@ def _listing_date(code: str, value: object) -> str | None:
 
 def _classify(result: HttpResult) -> str:
     ret, err_code, _message = _error_parts(result.payload)
-    if result.status in {429, 504} or ret in {-11, -13, -12006}:
+    if _clock_rejected(result):
+        return "clock"
+    if result.status in {429, 502, 503, 504} or ret in {-11, -13}:
         return "retry"
     if err_code in {"rate_limited", "history_quota_busy", "quota_unavailable"}:
-        return "retry"
-    if _clock_rejected(result):
         return "retry"
     if ret in {0, None} and result.status == 200 and isinstance(result.payload, dict):
         payload = cast(dict[str, object], result.payload)
@@ -636,10 +673,6 @@ def _as_int(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int | float | str):
         raise DataError("DATA_SOURCE_UNAVAILABLE", "富途额度响应无法解析。")
     return int(value)
-
-
-def recent_symbol_window(now_date: date) -> date:
-    return now_date - timedelta(days=30)
 
 
 def _permission(message: str) -> bool:

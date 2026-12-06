@@ -1,0 +1,38 @@
+{
+  "ret_code": 0,
+  "data": {
+    "volume_precision": 0,
+    "kline_list": [
+      {
+        "time_key": 1704205800000,
+        "date": 20240102,
+        "open": 472.1,
+        "high": 473.0,
+        "low": 471.8,
+        "close": 472.6,
+        "volume": 182233
+      },
+      {
+        "time_key": 1704206100000,
+        "date": 20240102,
+        "open": 472.6,
+        "high": 473.4,
+        "low": 472.2,
+        "close": 473.1,
+        "volume": 96411
+      },
+      {
+        "time_key": 1704243600000,
+        "date": 20240102,
+        "open": 473.2,
+        "high": 473.5,
+        "low": 473.0,
+        "close": 473.3,
+        "volume": 1200
+      }
+    ]
+  },
+  "pagination": {
+    "has_more": false
+  }
+}

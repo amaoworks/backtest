@@ -18,6 +18,7 @@ import {
 } from "../../lib/form";
 import { signedMoney, tone } from "../../lib/time";
 import { OverviewChart } from "./charts";
+import { FutuAdminModal } from "./FutuAdminModal";
 import { HistoryPanel } from "./HistoryPanel";
 import { MetricsBar } from "./MetricsBar";
 import { ReviewPanel } from "./ReviewPanel";
@@ -86,6 +87,7 @@ export function Workbench() {
     initialEvent && /^\d+$/.test(initialEvent) ? Number(initialEvent) : null,
   );
   const [referenceId, setReferenceId] = useState<string | null>(null);
+  const [futuModalOpen, setFutuModalOpen] = useState(false);
 
   const me = useQuery({
     queryKey: ["me"],
@@ -676,6 +678,7 @@ export function Workbench() {
   const healthData = health.data;
   const workerOk = healthData?.worker.status === "ok";
   const futuOk = healthData?.futu.status === "ok";
+  const isAdmin = me.data?.role === "admin";
 
   return (
     <>
@@ -711,6 +714,15 @@ export function Workbench() {
             <span className="muted">
               {me.data?.display_name || me.data?.username} · 美东时间（ET）
             </span>
+            {isAdmin ? (
+              <button
+                type="button"
+                className="btn-small"
+                onClick={() => setFutuModalOpen(true)}
+              >
+                富途配置
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={async () => {
@@ -964,6 +976,11 @@ export function Workbench() {
           </section>
         </div>
       </main>
+
+      <FutuAdminModal
+        open={isAdmin && futuModalOpen}
+        onClose={() => setFutuModalOpen(false)}
+      />
     </>
   );
 }

@@ -213,5 +213,19 @@ test("symbol search, batch import, and saved strategies persist across reloads",
   // Delete saved strategy
   await page.getByRole("button", { name: "删除方案 纳指双均线 8/21" }).click();
   await expect(page.getByLabel("已保存方案列表")).toHaveCount(0);
+
+  // Admin can open Futu WebAPI settings modal, save overrides, and reset to env
+  await page.getByRole("button", { name: "富途配置" }).click();
+  const dialog = page.getByRole("dialog", { name: "富途 WebAPI 配置" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("来源：环境变量");
+  await dialog.getByLabel("富途 30 秒限频").fill("30");
+  await dialog.getByLabel("富途 K 线时间语义").selectOption("bar_end");
+  await dialog.getByRole("button", { name: "保存配置" }).click();
+  await expect(dialog).toContainText("来源：网页后台");
+  await dialog.getByRole("button", { name: "恢复环境变量默认" }).click();
+  await expect(dialog).toContainText("来源：环境变量");
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   expect(errors).toEqual([]);
 });

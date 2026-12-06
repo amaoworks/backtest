@@ -50,18 +50,11 @@ def serve_dev_api() -> int:
     with server.config.bind_socket() as listener:
         # Importing the app prepares the database before the worker starts.
         from backtest.api.main import app
-        from backtest.data.futu_client import FutuQuoteClient
+        from backtest.data.futu_config import ManagedFutuClient
         from backtest.jobs.worker import serve
 
         settings = app.state.settings
-        client = FutuQuoteClient(
-            api_base=settings.futu_api_base,
-            api_key=settings.futu_api_key,
-            private_key_pem=settings.futu_api_private_key,
-            private_key_file=settings.futu_api_private_key_file,
-            sign_alg=settings.futu_api_sign_alg,
-            rate_limit=settings.futu_rate_limit_per_30s,
-        )
+        client = ManagedFutuClient(app.state.sessions, settings)
         stop = threading.Event()
         failed = threading.Event()
 
@@ -82,6 +75,7 @@ def serve_dev_api() -> int:
         finally:
             stop.set()
             worker.join(timeout=5)
+            client.close()
     return int(failed.is_set())
 
 

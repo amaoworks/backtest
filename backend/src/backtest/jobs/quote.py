@@ -6,7 +6,7 @@ from backtest.data.errors import DataError
 
 
 class QuoteRequests:
-    """Let the worker stop waiting for a synchronous SDK call."""
+    """Let the worker stop waiting for a blocking Futu REST request."""
 
     def __init__(self) -> None:
         self._completed = threading.Event()
@@ -17,8 +17,8 @@ class QuoteRequests:
     ) -> T:
         check()
         if not self._completed.is_set():
-            # An abandoned request can still be inside the SDK. Serialize
-            # calls on the shared quote context.
+            # An abandoned request may still be waiting on the HTTP socket.
+            # Keep worker quote requests serialized to avoid piling up calls.
             raise DataError("DATA_SOURCE_UNAVAILABLE", "上一条富途请求尚未结束。")
         completed = self._completed
         completed.clear()

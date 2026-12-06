@@ -7,7 +7,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backtest.clock import AUDIT_RETENTION, RETENTION, utcnow
 from backtest.config import Settings
-from backtest.data.futu_client import FutuQuoteClient, HistoryClient
+from backtest.data.errors import DataError
+from backtest.data.futu_client import HistoryClient
+from backtest.data.futu_config import ManagedFutuClient
 from backtest.db.models import AuditLog, CoverageSegment, Job, Upload, Worker
 from backtest.db.session import make_session_factory, session_scope
 from backtest.ids import new_id
@@ -154,19 +156,39 @@ def serve(settings: Settings, client: HistoryClient, stop: threading.Event) -> N
                 started_at=utcnow(),
                 heartbeat_at=utcnow(),
                 version=settings.app_version,
-                opend_status="down",
+                futu_status="down",
+                futu_detail=None,
             )
         )
-    last_probe = time_monotonic()
-    last_beat = last_probe
-    last_cleanup = last_probe
+    now = time_monotonic()
+    last_probe = now - 60
+    last_beat = now
+    last_cleanup = now
+    logged_unconfigured = [False]
+    last_config_version: int | None = None
     while not stop.is_set():
         now = time_monotonic()
         if now - last_cleanup >= 86400:
             cleanup_expired(settings, factory)
             last_cleanup = now
-        if now - last_probe >= 60:
-            _probe(factory, worker_id, client, requests)
+        version_fn = getattr(client, "config_version", None)
+        raw_version = version_fn() if callable(version_fn) else None
+        current_version = raw_version if isinstance(raw_version, int) else None
+        config_changed = (
+            current_version is not None and current_version != last_config_version
+        )
+        if config_changed:
+            logged_unconfigured[0] = False
+        if config_changed or now - last_probe >= 60:
+            _probe(
+                factory,
+                worker_id,
+                client,
+                requests,
+                stop,
+                logged_unconfigured=logged_unconfigured,
+            )
+            last_config_version = current_version
             last_probe = now
             last_beat = now
         elif now - last_beat >= 5:
@@ -191,32 +213,56 @@ def _probe(
     worker_id: str,
     client: HistoryClient,
     requests: QuoteRequests,
+    stop: threading.Event,
+    *,
+    logged_unconfigured: list[bool],
 ) -> None:
     status = "down"
+    detail: str | None = "富途行情暂不可用"
     used = None
     remaining = None
-    deadline = time_monotonic() + 2
+    if not getattr(client, "configured", True):
+        detail = "未配置富途 WebAPI 的 AppKey 或私钥。"
+        if not logged_unconfigured[0]:
+            logger.info("Futu WebAPI disabled: %s", detail)
+            logged_unconfigured[0] = True
+    else:
+        deadline = time_monotonic() + 10
 
-    def check() -> None:
-        if time_monotonic() >= deadline:
-            raise TimeoutError
+        def check() -> None:
+            if stop.is_set():
+                raise InterruptedError
+            if time_monotonic() >= deadline:
+                raise TimeoutError
 
-    try:
-        quota = requests.call(lambda stop: client.quota(stop=stop), check)
-    except Exception as error:
-        logger.warning("Futu WebAPI health probe failed: %s", error)
-        quota = None
-    if quota is not None:
-        status = "ok"
-        used = quota.used
-        remaining = quota.remaining
+        try:
+            quota = requests.call(lambda abandoned: client.quota(stop=abandoned), check)
+        except InterruptedError:
+            return
+        except TimeoutError:
+            detail = "富途行情健康检查超时。"
+            logger.warning("Futu WebAPI health probe timed out")
+            quota = None
+        except DataError as error:
+            detail = str(error)
+            logger.warning("Futu WebAPI health probe failed: %s", error)
+            quota = None
+        except Exception as error:
+            logger.warning("Futu WebAPI health probe failed: %s", error)
+            quota = None
+        if quota is not None:
+            status = "ok"
+            detail = None
+            used = quota.used
+            remaining = quota.remaining
     with session_scope(factory) as session:
         worker = session.get(Worker, worker_id)
         if worker is None:
             return
         worker.heartbeat_at = utcnow()
-        worker.opend_status = status
-        worker.opend_checked_at = utcnow()
+        worker.futu_status = status
+        worker.futu_detail = detail
+        worker.futu_checked_at = utcnow()
         worker.quota_used = used
         worker.quota_remaining = remaining
 
@@ -230,14 +276,8 @@ def time_monotonic() -> float:
 def main() -> None:
     settings = Settings()
     logging.basicConfig(level=settings.log_level)
-    client = FutuQuoteClient(
-        api_base=settings.futu_api_base,
-        api_key=settings.futu_api_key,
-        private_key_pem=settings.futu_api_private_key,
-        private_key_file=settings.futu_api_private_key_file,
-        sign_alg=settings.futu_api_sign_alg,
-        rate_limit=settings.futu_rate_limit_per_30s,
-    )
+    factory = make_session_factory(settings.sqlite_url())
+    client = ManagedFutuClient(factory, settings)
     stop = threading.Event()
 
     def _request_stop(_signum: int, _frame: object) -> None:
@@ -245,7 +285,10 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, _request_stop)
     signal.signal(signal.SIGINT, _request_stop)
-    serve(settings, client, stop)
+    try:
+        serve(settings, client, stop)
+    finally:
+        client.close()
 
 
 if __name__ == "__main__":

@@ -204,6 +204,9 @@ case "$mode" in
       down) exec "${compose[@]}" down ;;
     esac
     ;;
+  opend)
+    fail "富途行情已改为 WebAPI，不再启动 OpenD。请在 .env 配置 FUTU_API_KEY 和私钥。"
+    ;;
   *)
     fail "未知命令，运行 ./dev.sh --help 查看用法。"
     ;;

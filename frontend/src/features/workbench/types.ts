@@ -201,3 +201,36 @@ export interface CompareResponse {
   reason: string | null;
   overview: OverviewDay[];
 }
+
+export interface AdminFutuConfig {
+  source: "database" | "env";
+  api_base: string;
+  api_key_masked: string;
+  has_api_key: boolean;
+  has_private_key: boolean;
+  private_key_source: "database" | "env_file" | "env_inline" | "none";
+  sign_alg: "Ed25519" | "RSA-SHA256";
+  rate_limit_per_30s: number;
+  time_key_semantics: "bar_start" | "bar_end";
+  can_save_private_key: boolean;
+  decrypt_error: string | null;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+export interface AdminFutuStatus {
+  connected: boolean;
+  used_quota: number | null;
+  remaining_quota: number | null;
+  checked_at: string | null;
+  detail: string | null;
+  config: AdminFutuConfig;
+}
+
+export interface AdminFutuTestResult {
+  ok: boolean;
+  used_quota?: number;
+  remaining_quota?: number;
+  code?: string;
+  message: string;
+}

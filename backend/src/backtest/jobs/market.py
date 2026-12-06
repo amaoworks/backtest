@@ -161,7 +161,9 @@ def _futu_bars(
         start=start,
         end=config.end,
         now=aware_now(),
-        time_semantics=settings.futu_time_key_semantics,
+        time_semantics=getattr(
+            client, "time_semantics", settings.futu_time_key_semantics
+        ),
         before_fetch=before_fetch,
     )
 

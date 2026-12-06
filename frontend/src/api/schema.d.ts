@@ -418,6 +418,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/futu/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Admin Futu Config */
+        put: operations["updateAdminFutuConfig"];
+        post?: never;
+        /** Reset Admin Futu Config */
+        delete: operations["resetAdminFutuConfig"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/futu/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Admin Futu Config */
+        post: operations["testAdminFutuConfig"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -441,6 +476,58 @@ export interface components {
     schemas: {
         /** @enum {string} */
         Adjustment: "qfq" | "none" | "unknown";
+        /** AdminFutuConfigIn */
+        AdminFutuConfigIn: {
+            /**
+             * Api Base
+             * @default https://webapi.futunn.com
+             */
+            api_base: string;
+            /** Api Key */
+            api_key?: string | null;
+            /** Private Key Pem */
+            private_key_pem?: string | null;
+            /**
+             * Clear Private Key
+             * @default false
+             */
+            clear_private_key: boolean;
+            /**
+             * Sign Alg
+             * @default Ed25519
+             * @enum {string}
+             */
+            sign_alg: "Ed25519" | "RSA-SHA256";
+            /**
+             * Rate Limit Per 30S
+             * @default 40
+             */
+            rate_limit_per_30s: number;
+            /**
+             * Time Key Semantics
+             * @default bar_start
+             * @enum {string}
+             */
+            time_key_semantics: "bar_start" | "bar_end";
+        };
+        /** AdminFutuTestIn */
+        AdminFutuTestIn: {
+            /** Api Base */
+            api_base?: string | null;
+            /** Api Key */
+            api_key?: string | null;
+            /** Private Key Pem */
+            private_key_pem?: string | null;
+            /**
+             * Clear Private Key
+             * @default false
+             */
+            clear_private_key: boolean;
+            /** Sign Alg */
+            sign_alg?: ("Ed25519" | "RSA-SHA256") | null;
+            /** Rate Limit Per 30S */
+            rate_limit_per_30s?: number | null;
+        };
         /** Body_createUpload */
         Body_createUpload: {
             /**
@@ -464,6 +551,13 @@ export interface components {
             /** @default unknown */
             adjustment: components["schemas"]["Adjustment"];
         };
+        /** ComponentStatus */
+        ComponentStatus: {
+            /** Status */
+            status: string;
+            /** Detail */
+            detail?: string | null;
+        };
         /** DataIn */
         DataIn: {
             /**
@@ -484,6 +578,14 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HealthResponse */
+        HealthResponse: {
+            /** Status */
+            status: string;
+            database: components["schemas"]["ComponentStatus"];
+            worker: components["schemas"]["ComponentStatus"];
+            futu: components["schemas"]["ComponentStatus"];
         };
         /** JobIn */
         JobIn: {
@@ -1478,6 +1580,98 @@ export interface operations {
             };
         };
     };
+    updateAdminFutuConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminFutuConfigIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resetAdminFutuConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    testAdminFutuConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AdminFutuTestIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;
@@ -1493,7 +1687,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["HealthResponse"];
                 };
             };
         };

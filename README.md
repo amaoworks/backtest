@@ -68,11 +68,19 @@ curl --fail http://127.0.0.1:8080/api/health
 
 也可用 `./dev.sh build` 只构建镜像。Caddy 配置随应用镜像打包，修改后通过重新构建生效。
 
-从原先的三容器部署升级时，先用 `docker compose down --remove-orphans` 停掉旧容器；若原先数据在命名卷 `backtest-data` 中，可迁移到当前目录 `./data` 后再启动。
+从原先的三容器部署或旧 OpenD Compose 部署升级时，先用 `docker compose down --remove-orphans` 停掉旧容器；若原先数据在命名卷 `backtest-data` 中，可迁移到当前目录 `./data` 后再启动。
 
 ### 启用富途 WebAPI
 
 行情走富途 REST，地址默认 `https://webapi.futunn.com`，不需要本机 OpenD。在 [开发者控制台](https://open.futunn.com/dashboard) 创建 AppKey，授权行情读取，选择 Ed25519 或 RSA-SHA256，并保存私钥。接口说明见 [富途 API 概览](https://open.futunn.com/zh-cn/api/overview/)。
+
+#### 方式一：网页后台配置（推荐）
+
+1. 在 `.env` 中配置 `OIDC_ADMIN_GROUPS`（逗号分隔的 YPASS 权限组名，例如 `OIDC_ADMIN_GROUPS=backtest-admin`），并确保已配置至少 32 字节的 `SESSION_SECRET`（或单独设置 `CONFIG_ENCRYPTION_KEY` 用于加密存储私钥）。
+2. 管理员通过 YPASS 登录后，点击工作台右上角「富途配置」打开弹窗，填写 AppKey、选择签名算法并粘贴或导入 `.pem` 私钥。
+3. 可先点「测试连接」当场校验签名与历史 K 线额度，点击「保存配置」后私钥以 AES-256-GCM 加密写入数据库且永不回显，API 与 Worker 自动热更新，无需重启容器。
+
+#### 方式二：通过 `.env` 环境变量配置（作为兜底默认值）
 
 1. 在 `.env` 中填写 AppKey，并把私钥路径指给容器内可见的文件：
 
@@ -83,7 +91,7 @@ FUTU_API_PRIVATE_KEY_FILE=/data/futu_api_ed25519.pem
 # FUTU_API_SIGN_ALG=RSA-SHA256
 ```
 
-2. 把 PEM 放到 `./data/futu_api_ed25519.pem`（Compose 把 `./data` 挂到 `/data`），权限设为 `600`。然后启动应用：
+2. 把 PEM 放到 `./data/futu_api_ed25519.pem`（Compose 把 `./data` 挂到 `/data`，容器启动时会把 `/data` 下文件属主调整为容器内 uid `10001`），权限设为 `600`。然后启动应用：
 
 ```sh
 ./dev.sh docker

@@ -26,6 +26,12 @@ from backtest.strategies.schemas import BuyHold, IntradayT, RunConfig
 
 ET = ZoneInfo("America/New_York")
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "futu" / "spy_5m_page.json"
+WEBAPI_FIXTURE = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures"
+    / "futu"
+    / "spy_5m_webapi_page.json"
+)
 
 
 def _row(time_key: str, close: float = 100.0, **overrides: object) -> dict[str, object]:
@@ -836,3 +842,344 @@ def test_futu_client_pages_quota_and_rate_limit() -> None:
         )
     assert unavailable.value.code == "DATA_SOURCE_UNAVAILABLE"
     assert failures["count"] == 3
+
+
+def test_webapi_fixture_flows_through_client_and_normalizer() -> None:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from backtest.data.futu_client import HttpResult
+
+    raw = json.loads(WEBAPI_FIXTURE.read_text(encoding="utf-8"))
+    pem = (
+        Ed25519PrivateKey.generate()
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode()
+    )
+
+    def sender(
+        _method: str, _url: str, _headers: dict[str, str], _body: bytes | None
+    ) -> HttpResult:
+        return HttpResult(200, {}, raw)
+
+    client = FutuQuoteClient(
+        api_key="app-key",
+        private_key_pem=pem,
+        sender=sender,  # type: ignore[arg-type]
+        sync_clock=False,
+    )
+    rows = client.history_rows(
+        "US.SPY", date(2024, 1, 2), date(2024, 1, 2), "5m", "qfq"
+    )
+    bars = normalize_futu_rows(
+        rows,
+        symbol="US.SPY",
+        period="5m",
+        adjustment="qfq",
+        time_semantics="bar_start",
+    )
+    assert [bar.time_label for bar in bars] == ["09:35", "09:40", "20:05"]
+    assert bars[0].close_time_et().endswith("-05:00")
+
+
+def test_futu_client_rsa_key_file_and_escaped_pem(tmp_path: Path) -> None:
+    import base64
+    import hashlib
+    from urllib.parse import urlsplit
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+    from backtest.data.futu_client import HttpResult
+
+    rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = rsa_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    key_file = tmp_path / "futu_rsa.pem"
+    key_file.write_text(pem, encoding="utf-8")
+
+    seen: list[tuple[str, str, dict[str, str], bytes | None]] = []
+
+    def sender(
+        method: str, url: str, headers: dict[str, str], body: bytes | None
+    ) -> HttpResult:
+        seen.append((method, url, dict(headers), body))
+        return HttpResult(
+            200,
+            {},
+            {
+                "ret_code": 0,
+                "data": {
+                    "basic_list": [
+                        {
+                            "code": "US.NVDA",
+                            "name": "NVIDIA",
+                            "stock_type": "STOCK",
+                            "listing_date": 917010000000,
+                        }
+                    ]
+                },
+            },
+        )
+
+    unconfigured = FutuQuoteClient(api_key="", private_key_pem="")
+    assert not unconfigured.configured
+
+    file_client = FutuQuoteClient(
+        api_key="rsa-app",
+        private_key_file=str(key_file),
+        sign_alg="RSA-SHA256",
+        sender=sender,  # type: ignore[arg-type]
+        sync_clock=False,
+    )
+    assert file_client.configured
+    info = file_client.symbol("US.NVDA")
+    assert info.name == "NVIDIA"
+    assert info.stock_type == "STOCK"
+    method, url, headers, body = seen[0]
+    assert method == "POST" and body is not None
+    parsed = urlsplit(url)
+    body_hash = hashlib.sha256(body).hexdigest()
+    message = "\n".join(
+        (headers["X-Timestamp"], method, parsed.path, parsed.query, body_hash)
+    ).encode()
+    rsa_key.public_key().verify(
+        base64.b64decode(headers["Authorization"]),
+        message,
+        padding.PKCS1v15(),
+        hashes.SHA256(),
+    )
+
+    escaped_pem = pem.strip().replace("\n", "\\n")
+    escaped_client = FutuQuoteClient(
+        api_key="rsa-app",
+        private_key_pem=escaped_pem,
+        sign_alg="RSA-SHA256",
+        sender=sender,  # type: ignore[arg-type]
+        sync_clock=False,
+    )
+    assert escaped_client.symbol("US.NVDA").code == "US.NVDA"
+
+    mismatched = FutuQuoteClient(
+        api_key="rsa-app",
+        private_key_pem=pem,
+        sign_alg="Ed25519",
+        sender=sender,  # type: ignore[arg-type]
+        sync_clock=False,
+    )
+    with pytest.raises(DataError, match="签名算法与私钥类型不一致"):
+        mismatched.symbol("US.NVDA")
+
+
+def test_futu_client_clock_sync_auth_error_and_retry_modes() -> None:
+    from urllib.parse import urlsplit
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from backtest.data.futu_client import HttpResult
+
+    pem = (
+        Ed25519PrivateKey.generate()
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode()
+    )
+
+    # 1. Server-time sync + -12006 resync recovers on retry
+    now_s = 1_700_000_000.0
+    server_times = [1_700_000_000_000, 1_700_000_010_000]
+    quota_attempts = 0
+    timestamps: list[str] = []
+
+    def clock_sender(
+        _method: str, url: str, headers: dict[str, str], _body: bytes | None
+    ) -> HttpResult:
+        nonlocal quota_attempts
+        path = urlsplit(url).path
+        if path == "/api/v1.0/server-time":
+            return HttpResult(200, {}, {"server_time_ms": str(server_times.pop(0))})
+        timestamps.append(headers["X-Timestamp"])
+        quota_attempts += 1
+        if quota_attempts == 1:
+            return HttpResult(401, {}, {"ret_code": -12006, "ret_msg": "时间戳过期"})
+        return HttpResult(200, {}, {"ret_code": 0, "data": {"used": 2, "remaining": 8}})
+
+    clock_client = FutuQuoteClient(
+        api_key="app-key",
+        private_key_pem=pem,
+        sender=clock_sender,  # type: ignore[arg-type]
+        clock=lambda: now_s,
+        sleep=lambda _s: None,
+        sync_clock=True,
+    )
+    quota = clock_client.quota()
+    assert quota.used == 2 and quota.remaining == 8
+    assert timestamps == ["1700000000000", "1700000010000"]
+
+    # 2. Genuine 401 auth failure resyncs at most once and surfaces auth error
+    auth_calls = 0
+
+    def bad_auth_sender(
+        _method: str, url: str, _headers: dict[str, str], _body: bytes | None
+    ) -> HttpResult:
+        nonlocal auth_calls
+        if urlsplit(url).path == "/api/v1.0/server-time":
+            return HttpResult(200, {}, {"server_time_ms": "1700000000000"})
+        auth_calls += 1
+        return HttpResult(401, {}, {"ret_code": 401, "ret_msg": "鉴权失败"})
+
+    bad_auth_client = FutuQuoteClient(
+        api_key="bad-key",
+        private_key_pem=pem,
+        sender=bad_auth_sender,  # type: ignore[arg-type]
+        clock=lambda: now_s,
+        sleep=lambda _s: None,
+        sync_clock=True,
+    )
+    with pytest.raises(DataError, match="富途 WebAPI 鉴权失败"):
+        bad_auth_client.quota()
+    assert auth_calls == 2
+
+    # 3. Transient 503 + 429 Retry-After retry and next_time cursor pagination
+    slept: list[float] = []
+    first_ms = int(datetime(2024, 1, 2, 9, 30, tzinfo=ET).timestamp() * 1000)
+    second_ms = int(datetime(2024, 1, 2, 9, 35, tzinfo=ET).timestamp() * 1000)
+    seq = [
+        HttpResult(503, {}, {"ret_msg": "upstream unavailable"}),
+        HttpResult(429, {"retry-after": "2.5"}, {"ret_msg": "too many requests"}),
+        HttpResult(
+            200,
+            {},
+            {
+                "ret_code": 0,
+                "data": {
+                    "kline_list": [
+                        {
+                            "time_key": second_ms,
+                            "date": 20240102,
+                            "open": 100,
+                            "high": 101,
+                            "low": 99,
+                            "close": 100.5,
+                            "volume": 10,
+                        }
+                    ],
+                    "volume_precision": 0,
+                    "next_time": first_ms,
+                },
+                "pagination": {"has_more": True},
+            },
+        ),
+        HttpResult(
+            200,
+            {},
+            {
+                "ret_code": 0,
+                "data": {
+                    "kline_list": [
+                        {
+                            "time_key": first_ms,
+                            "date": 20240102,
+                            "open": 99,
+                            "high": 100,
+                            "low": 98,
+                            "close": 99.5,
+                            "volume": 12,
+                        }
+                    ],
+                    "volume_precision": 0,
+                },
+                "pagination": {"has_more": False},
+            },
+        ),
+    ]
+    urls: list[str] = []
+
+    def retry_sender(
+        _method: str, url: str, _headers: dict[str, str], _body: bytes | None
+    ) -> HttpResult:
+        urls.append(url)
+        return seq.pop(0)
+
+    retry_client = FutuQuoteClient(
+        api_key="app-key",
+        private_key_pem=pem,
+        sender=retry_sender,  # type: ignore[arg-type]
+        sleep=slept.append,
+        sync_clock=False,
+    )
+    rows = retry_client.history_rows(
+        "US.SPY", date(2024, 1, 2), date(2024, 1, 2), "5m", "qfq"
+    )
+    assert slept == [1.0, 2.5]
+    assert [row["time_key"] for row in rows] == [
+        "2024-01-02 09:30:00",
+        "2024-01-02 09:35:00",
+    ]
+    assert f"next_time={first_ms}" in urls[-1]
+    retry_client.close()
+
+
+def test_futu_client_concurrent_calls_are_thread_safe() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from backtest.data.futu_client import HttpResult
+
+    pem = (
+        Ed25519PrivateKey.generate()
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode()
+    )
+
+    def sender(
+        _method: str, _url: str, _headers: dict[str, str], body: bytes | None
+    ) -> HttpResult:
+        code = json.loads((body or b"{}").decode())["code_list"][0]
+        return HttpResult(
+            200,
+            {},
+            {
+                "ret_code": 0,
+                "data": {
+                    "basic_list": [
+                        {
+                            "code": code,
+                            "name": f"Name-{code}",
+                            "stock_type": "STOCK",
+                            "listing_date": 917010000000,
+                        }
+                    ]
+                },
+            },
+        )
+
+    client = FutuQuoteClient(
+        api_key="app-key",
+        private_key_pem=pem,
+        sender=sender,  # type: ignore[arg-type]
+        sync_clock=False,
+        rate_limit=100,
+    )
+    codes = [f"US.SYM{i}" for i in range(16)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(client.symbol, codes))
+    assert [item.code for item in results] == codes
+    client.close()

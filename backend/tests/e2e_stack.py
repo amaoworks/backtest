@@ -26,6 +26,7 @@ def main(data: Path) -> None:
     from tests.api.test_platform import RecordingQuote
 
     provider = OidcProvider()
+    provider.login_as("alice", groups=["backtest", "backtest-admin"])
     issuer = provider.start()
     settings = Settings(
         app_env="dev",
@@ -36,6 +37,7 @@ def main(data: Path) -> None:
         oidc_issuer=issuer,
         oidc_client_id="backtest",
         oidc_client_secret="backtest-secret",
+        oidc_admin_groups="backtest-admin",
         engine="reference",
     )
     quote = RecordingQuote()
