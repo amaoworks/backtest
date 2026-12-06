@@ -7,7 +7,7 @@ import type { SymbolInfo, SymbolSearchItem, WatchlistItem } from "./types";
 export function SymbolPicker({
   value,
   watchlist,
-  opendOnline,
+  quoteOnline,
   error,
   onChange,
   onImportSymbols,
@@ -15,7 +15,7 @@ export function SymbolPicker({
 }: {
   value: string;
   watchlist: WatchlistItem[];
-  opendOnline: boolean;
+  quoteOnline: boolean;
   error: string | null;
   onChange: (code: string) => void;
   onImportSymbols: (codes: string[]) => Promise<void>;
@@ -59,7 +59,7 @@ export function SymbolPicker({
       return;
     }
     const local = watchlist.find((item) => item.code === code);
-    if (!opendOnline) {
+    if (!quoteOnline) {
       setSymbolNote(local ? `${local.name}（${local.stock_type}）` : "");
       return;
     }

@@ -675,7 +675,7 @@ export function Workbench() {
 
   const healthData = health.data;
   const workerOk = healthData?.worker.status === "ok";
-  const opendOk = healthData?.opend.status === "ok";
+  const futuOk = healthData?.futu.status === "ok";
 
   return (
     <>
@@ -691,11 +691,11 @@ export function Workbench() {
             {healthData ? (
               <div className="sys-badges" aria-label="系统状态">
                 <span
-                  className={`sys-badge ${opendOk ? "ok" : "warn"}`}
-                  title={healthData.opend.detail ?? "富途 OpenD 已连接"}
+                  className={`sys-badge ${futuOk ? "ok" : "warn"}`}
+                  title={healthData.futu.detail ?? "富途行情已连接"}
                 >
                   <i className="dot" />
-                  OpenD {opendOk ? "在线" : "离线"}
+                  富途 {futuOk ? "在线" : "离线"}
                 </span>
                 <span
                   className={`sys-badge ${workerOk ? "ok" : "warn"}`}

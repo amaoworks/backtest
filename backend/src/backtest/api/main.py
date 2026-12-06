@@ -29,7 +29,7 @@ class HealthResponse(BaseModel):
     status: str
     database: ComponentStatus
     worker: ComponentStatus
-    opend: ComponentStatus
+    futu: ComponentStatus
 
 
 def _oauth(settings: Settings) -> OAuth:
@@ -91,8 +91,11 @@ def create_app(
     app.state.settings = settings
     app.state.sessions = make_session_factory(settings.sqlite_url())
     app.state.quote_client = quote_client or FutuQuoteClient(
-        settings.futu_opend_host,
-        settings.futu_opend_port,
+        api_base=settings.futu_api_base,
+        api_key=settings.futu_api_key,
+        private_key_pem=settings.futu_api_private_key,
+        private_key_file=settings.futu_api_private_key_file,
+        sign_alg=settings.futu_api_sign_alg,
         rate_limit=settings.futu_rate_limit_per_30s,
     )
     app.state.oauth = oauth

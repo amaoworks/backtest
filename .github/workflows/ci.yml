@@ -61,7 +61,7 @@ jobs:
         run: |
           docker compose -p backtest-ci up --build -d --wait --wait-timeout 60
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/api/health |
-            python3 -c 'import json, sys; body = json.load(sys.stdin); assert body["database"]["status"] == body["worker"]["status"] == "ok"; assert "opend" in body'
+            python3 -c 'import json, sys; body = json.load(sys.stdin); assert body["database"]["status"] == body["worker"]["status"] == "ok"; assert "futu" in body'
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/ > /dev/null
 
       - name: Show Compose logs on failure

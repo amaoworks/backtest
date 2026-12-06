@@ -34,7 +34,7 @@ async def test_health_is_public_in_production(tmp_path: Path) -> None:
         assert response.status_code == 200
         body = response.json()
         assert body["database"]["status"] == "ok"
-        assert {"database", "worker", "opend"} <= set(body)
+        assert {"database", "worker", "futu"} <= set(body)
         assert (await client.get("/api/docs")).status_code == 404
         assert (await client.get("/api/openapi.json")).status_code == 404
 

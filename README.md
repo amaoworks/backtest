@@ -2,7 +2,7 @@
 
 ## 简介
 
-面向 1–5 位用户的独立部署回测工具，支持导入 CSV 或通过项目自带的独立富途 OpenD 拉取美股 / ETF 历史行情运行策略回测。
+面向 1–5 位用户的独立部署回测工具，支持导入 CSV 或通过富途 WebAPI 拉取美股 / ETF 历史行情运行策略回测。
 
 - 引擎选型说明：[ADR 0001](docs/adr/0001-engine-choice.md)
 - 数据恢复步骤：[恢复演练](docs/restore-data.md)
@@ -58,7 +58,7 @@ chmod 600 .env
 
 ### 本地构建镜像（仅 CSV 模式）
 
-默认只启动一个 `app` 容器，内含 Web、API 和 worker，绑定宿主机 `127.0.0.1:8080`。数据保存在当前目录 `./data` 中。健康接口返回数据库、worker 和 OpenD 的状态。
+默认只启动一个 `app` 容器，内含 Web、API 和 worker，绑定宿主机 `127.0.0.1:8080`。数据保存在当前目录 `./data` 中。健康接口返回数据库、worker 和富途行情的状态。
 
 ```sh
 ./dev.sh docker
@@ -70,44 +70,38 @@ curl --fail http://127.0.0.1:8080/api/health
 
 从原先的三容器部署升级时，先用 `docker compose down --remove-orphans` 停掉旧容器；若原先数据在命名卷 `backtest-data` 中，可迁移到当前目录 `./data` 后再启动。
 
-### 一键启动含独立富途 OpenD 的完整部署
+### 启用富途 WebAPI
 
-本仓库在 [`futu-opend/`](futu-opend/Dockerfile) 内置了独立的富途 OpenD 容器构建与启动脚本，不依赖任何外部项目。
+行情走富途 REST，地址默认 `https://webapi.futunn.com`，不需要本机 OpenD。在 [开发者控制台](https://open.futunn.com/dashboard) 创建 AppKey，授权行情读取，选择 Ed25519 或 RSA-SHA256，并保存私钥。接口说明见 [富途 API 概览](https://open.futunn.com/zh-cn/api/overview/)。
 
-1. 在 `.env` 中配置富途账号与密码 MD5（32 位小写，可用 `printf '%s' '你的密码' | md5sum` 生成）：
-
-```sh
-FUTU_ACCOUNT_ID=你的牛牛号
-FUTU_ACCOUNT_PWD_MD5=32位MD5
-```
-
-2. 启动应用容器和可选的 `opend` 容器。
+1. 在 `.env` 中填写 AppKey，并把私钥路径指给容器内可见的文件：
 
 ```sh
-./dev.sh docker --with-opend
-# 或直接使用 docker compose：
-docker compose --profile opend up -d --build --wait
+FUTU_API_KEY=控制台里的 AppKey
+FUTU_API_PRIVATE_KEY_FILE=/data/futu_api_ed25519.pem
+# 私钥是 RSA 时改为：
+# FUTU_API_SIGN_ALG=RSA-SHA256
 ```
 
-- 首次启动会自动下载并缓存 `FutuOpenD`（默认 `10.9.6908`）到 `opend-bin` 卷，登录设备状态持久化在 `opend-data` 卷中，重启不会重复下载或丢失设备信任。
-- 行情端口默认仅在 Docker 内部网络及宿主机 `127.0.0.1:11111` 可达，设备验证端口默认绑定宿主机 `127.0.0.1:22222`。
-- 首次登录或更换设备需要验证码时，查看 `docker compose --profile opend logs -f opend` 并通过 `telnet 127.0.0.1 22222` 完成验证。
-- 待 `/api/health` 中 `opend.status` 为 `ok` 后，即可在工作台选择「富途」提交已收盘区间的回测。
-- 本地 `./dev.sh` 调试时，也可以单独运行 `./dev.sh opend` 拉起自带 OpenD 容器（后端裸机默认连 `127.0.0.1:11111`）。
+2. 把 PEM 放到 `./data/futu_api_ed25519.pem`（Compose 把 `./data` 挂到 `/data`），权限设为 `600`。然后启动应用：
+
+```sh
+./dev.sh docker
+```
+
+- 未配置密钥时，应用仍可启动，CSV 回测可用。`/api/health` 里 `futu.status` 为 `down`。
+- 密钥可用且额度查询成功后，`futu.status` 为 `ok`，工作台可以选择「富途」提交已收盘区间的回测。
+- 历史 K 线额度按账号单独计算，和以前的 OpenD 额度不共用。分 K 的结束日在 WebAPI 中不含当天，客户端会自动把截止日加一天。
 
 ### 使用 GHCR 镜像
 
-推送 `v1.2.3` 这类 Git 标签后，GitHub Actions 会构建并发布 `ghcr.io/amaoworks/backtest:v1.2.3` 与 `ghcr.io/amaoworks/backtest-opend:v1.2.3`。从分支手动运行会发布 `sha-<完整提交哈希>` 标签。私有镜像需要先在部署主机登录 GHCR。[发布工作流](.github/workflows/release.yml)
+推送 `v1.2.3` 这类 Git 标签后，GitHub Actions 会构建并发布 `ghcr.io/amaoworks/backtest:v1.2.3`。从分支手动运行会发布 `sha-<完整提交哈希>` 标签。私有镜像需要先在部署主机登录 GHCR。[发布工作流](.github/workflows/release.yml)
 
-在部署主机放好 `docker-compose.yml` 和 `.env`。在 `.env` 中将 `APP_IMAGE`（以及按需 `OPEND_IMAGE`）设为已发布的镜像标签，例如 `ghcr.io/amaoworks/backtest:v1.2.3`。
+在部署主机放好 `docker-compose.yml` 和 `.env`。在 `.env` 中将 `APP_IMAGE` 设为已发布的镜像标签，例如 `ghcr.io/amaoworks/backtest:v1.2.3`。富途私钥仍放在部署目录的 `./data` 中，或通过 `FUTU_API_PRIVATE_KEY_FILE` 指向容器内路径。
 
 ```sh
 docker compose pull app
 docker compose up -d --no-build --wait app
-
-# 如需同时运行富途 OpenD：
-docker compose --profile opend pull
-docker compose --profile opend up -d --no-build --wait
 ```
 
 ### 裸机运行

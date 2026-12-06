@@ -6,12 +6,9 @@ usage() {
 用法
   ./dev.sh [local] [--port PORT] [--api-port PORT] [--env-file FILE] [--skip-install]
                                         启动本地调试，默认检查并安装依赖
-  ./dev.sh docker [--with-opend] [--env-file FILE]
-                                        构建镜像并启动 Docker Compose（加 --with-opend 同时启动独立 OpenD）
-  ./dev.sh build  [--with-opend] [--env-file FILE]
-                                        只构建 Docker 镜像
-  ./dev.sh down   [--env-file FILE]     停止 Docker Compose（含 OpenD），保留数据卷
-  ./dev.sh opend  [--env-file FILE]     仅启动独立富途 OpenD 容器（供本地调试或单独部署）
+  ./dev.sh docker [--env-file FILE]    构建镜像并启动 Docker Compose
+  ./dev.sh build  [--env-file FILE]     只构建 Docker 镜像
+  ./dev.sh down   [--env-file FILE]     停止 Docker Compose，保留数据卷
   ./dev.sh --help                       查看帮助
 
 本地端口默认 4173 / 8000，可用 BACKTEST_DEV_WEB_PORT /
@@ -165,17 +162,12 @@ case "$mode" in
     printf '%s 已退出（%s），正在停止其余服务。\n' "$server" "$status" >&2
     exit "$((status == 0 ? 1 : status))"
     ;;
-  docker|build|down|opend)
+  docker|build|down)
     env_file=
-    with_opend=false
-    if [[ "$mode" == "opend" ]]; then
-      with_opend=true
-    fi
     while (( $# )); do
       case "$1" in
-        --with-opend)
-          with_opend=true
-          shift
+        --with-opend|--with-opend=*)
+          fail "富途行情已改为 WebAPI，不再启动 OpenD。请在 .env 配置 FUTU_API_KEY 和私钥。"
           ;;
         --env-file)
           [[ -n ${2:-} ]] || fail "--env-file 需要文件路径。"
@@ -206,14 +198,10 @@ case "$mode" in
     if [[ -n "$env_file" ]]; then
       compose+=(--env-file "$env_file")
     fi
-    if "$with_opend" || [[ "$mode" == "down" ]]; then
-      compose+=(--profile opend)
-    fi
     case "$mode" in
       docker) exec "${compose[@]}" up --build -d --wait ;;
       build) exec "${compose[@]}" build ;;
       down) exec "${compose[@]}" down ;;
-      opend) exec "${compose[@]}" up --build -d opend ;;
     esac
     ;;
   *)

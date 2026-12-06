@@ -161,8 +161,8 @@ export function SetupPanel({
       ? describeJobError(job.error?.code, job.error?.message, job.id)
       : null;
 
-  const opendOnline = health?.opend.status === "ok";
-  const opendDown = health !== undefined && !opendOnline;
+  const quoteOnline = health?.futu.status === "ok";
+  const quoteDown = health !== undefined && !quoteOnline;
   const isBusy =
     job !== undefined && (job.status === "queued" || job.status === "running");
   const currentStageIndex = stageSteps.findIndex(
@@ -178,7 +178,7 @@ export function SetupPanel({
         </span>
       </div>
 
-      {opendDown && form.source === "futu" ? (
+      {quoteDown && form.source === "futu" ? (
         <div className="notice notice-row" role="note">
           <span>富途行情暂不可用，可使用 CSV 上传数据。</span>
           <button
@@ -250,7 +250,7 @@ export function SetupPanel({
               <SymbolPicker
                 value={form.symbol}
                 watchlist={watchlist}
-                opendOnline={opendOnline}
+                quoteOnline={quoteOnline}
                 error={
                   activeFieldError?.field === "symbol"
                     ? activeFieldError.message

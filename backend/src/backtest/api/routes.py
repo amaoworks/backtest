@@ -671,7 +671,7 @@ def import_watchlist(body: WatchlistImportIn, request: Request) -> dict[str, obj
                     listing_date = info.listing_date
                 except DataError:
                     logger.info(
-                        "Watchlist import fallback for %s (OpenD lookup failed)", code
+                        "Watchlist import fallback for %s (Futu lookup failed)", code
                     )
             session.add(
                 UserSymbol(
@@ -1429,6 +1429,6 @@ def health_payload(request: Request) -> tuple[int, dict[str, object]]:
             "detail": None if database == "ok" else "数据库不可用",
         },
         "worker": {"status": worker_status, "detail": worker_detail},
-        "opend": {"status": opend_status, "detail": opend_detail},
+        "futu": {"status": opend_status, "detail": opend_detail},
     }
     return (200 if database == "ok" else 503), body

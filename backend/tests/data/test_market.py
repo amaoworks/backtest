@@ -85,57 +85,6 @@ class Clock:
         self.now += seconds
 
 
-class StubContext:
-    def __init__(
-        self, pages: list[tuple[list[dict[str, object]], bytes | None]]
-    ) -> None:
-        self.pages = pages
-        self.calls: list[bytes | None] = []
-        self.closed = 0
-
-    def request_history_kline(
-        self,
-        code: str,
-        start: str | None = None,
-        end: str | None = None,
-        ktype: object = None,
-        autype: object = None,
-        max_count: int = 1000,
-        page_req_key: bytes | None = None,
-        extended_time: bool = False,
-    ) -> tuple[int, object, object]:
-        del code, start, end, ktype, autype, max_count, extended_time
-        self.calls.append(page_req_key)
-        rows, key = self.pages[len(self.calls) - 1]
-        return 0, rows, key
-
-    def get_history_kl_quota(self, get_detail: bool = False) -> tuple[int, object]:
-        del get_detail
-        return 0, (7, 0, ["US.QQQ"])
-
-    def get_stock_basicinfo(
-        self,
-        market: object,
-        stock_type: object = None,
-        code_list: list[str] | None = None,
-    ) -> tuple[int, object]:
-        del market, stock_type
-        code = "US.SPY" if not code_list else code_list[0]
-        if code == "US.MISSING":
-            return 0, []
-        return 0, [
-            {
-                "code": code,
-                "name": "SPDR",
-                "stock_type": "ETF",
-                "listing_date": "1993-01-29",
-            }
-        ]
-
-    def close(self) -> None:
-        self.closed += 1
-
-
 class TableClient:
     def __init__(self, rows: dict[date, list[dict[str, object]]]) -> None:
         self.rows = rows
@@ -657,6 +606,14 @@ def test_snapshot_hash_keeps_warmup_separate_and_rerun_matches(
 
 
 def test_futu_client_pages_quota_and_rate_limit() -> None:
+    import base64
+    from urllib.parse import urlsplit
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from backtest.data.futu_client import HttpResult
+
     clock = Clock()
     bucket = TokenBucket(50, 30, monotonic=clock.monotonic, sleep=clock.sleep)
     for _ in range(50):
@@ -665,18 +622,90 @@ def test_futu_client_pages_quota_and_rate_limit() -> None:
     bucket.acquire()
     assert clock.slept and clock.slept[0] == pytest.approx(30)
 
-    stub = StubContext(
-        [
-            ([_row("2024-01-02 09:30:00")], b"\x00\xffpage-2"),
-            ([_row("2024-01-02 09:35:00")], None),
-        ]
-    )
+    key = Ed25519PrivateKey.generate()
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    first = int(datetime(2024, 1, 2, 9, 30, tzinfo=ET).timestamp() * 1000)
+    second = int(datetime(2024, 1, 2, 9, 35, tzinfo=ET).timestamp() * 1000)
+    listing_ms = int(datetime(1993, 1, 29, tzinfo=ET).timestamp() * 1000)
+
+    def bar(millis: int, volume: int = 20) -> dict[str, object]:
+        return {
+            "time_key": millis,
+            "date": 20240102,
+            "open": 100,
+            "high": 100.4,
+            "low": 99.6,
+            "close": 100,
+            "volume": volume,
+        }
+
+    responses: list[dict[str, object]] = [
+        {
+            "ret_code": 0,
+            "data": {
+                "kline_list": [bar(first)],
+                "volume_precision": 0,
+                "next_time": first - 1000,
+            },
+            "pagination": {"has_more": True, "next_page_token": "aabb"},
+        },
+        {
+            "ret_code": 0,
+            "data": {"kline_list": [bar(second, 250)], "volume_precision": 2},
+            "pagination": {"has_more": False},
+        },
+        {"ret_code": 0, "data": {"used": 7, "remaining": 0}},
+        {"ret_code": 0, "data": {"used": 7, "remaining": 0}},
+        {
+            "ret_code": 0,
+            "data": {
+                "basic_list": [
+                    {
+                        "code": "US.SPY",
+                        "name": "SPDR",
+                        "stock_type": "ETF",
+                        "listing_date": listing_ms,
+                    }
+                ]
+            },
+        },
+        {
+            "ret_code": 0,
+            "data": {
+                "basic_list": [
+                    {
+                        "code": "US.SPY",
+                        "name": "SPDR",
+                        "stock_type": "ETF",
+                        "listing_date": listing_ms,
+                    }
+                ]
+            },
+        },
+    ]
+    calls: list[tuple[str, str, dict[str, str], bytes | None]] = []
+
+    def sender(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: bytes | None,
+    ) -> HttpResult:
+        calls.append((method, url, dict(headers), body))
+        return HttpResult(200, {}, responses[len(calls) - 1])
+
     client = FutuQuoteClient(
-        "127.0.0.1",
-        11111,
-        context_factory=lambda: stub,
+        api_key="app-key",
+        private_key_pem=pem,
+        sender=sender,  # type: ignore[arg-type]
         monotonic=clock.monotonic,
         sleep=clock.sleep,
+        sync_clock=False,
+        rate_limit=50,
     )
     rows = client.history_rows(
         "US.SPY", date(2024, 1, 2), date(2024, 1, 2), "5m", "qfq"
@@ -685,65 +714,125 @@ def test_futu_client_pages_quota_and_rate_limit() -> None:
         "2024-01-02 09:30:00",
         "2024-01-02 09:35:00",
     ]
-    assert stub.calls == [None, b"\x00\xffpage-2"]
-    client.ensure_quota("US.QQQ", set())
+    assert rows[1]["volume"] == 2.5
+    first_url = urlsplit(calls[0][1])
+    assert first_url.path == "/api/v1.0/quote/US.SPY/history-kline"
+    assert "ktype=6" in first_url.query
+    assert "autype=1" in first_url.query
+    assert "extended_time=0" in first_url.query
+    assert "end=2024-01-03" in first_url.query
+    assert "page_token=aabb" in calls[1][1]
+    assert "end=" not in urlsplit(calls[1][1]).query
+    signed = calls[0][2]
+    message = "\n".join(
+        (signed["X-Timestamp"], "GET", first_url.path, first_url.query, "")
+    ).encode()
+    key.public_key().verify(base64.b64decode(signed["Authorization"]), message)
+    assert signed["X-Api-Key"] == "app-key"
+    client.ensure_quota("US.QQQ", {"US.QQQ"})
     with pytest.raises(DataError) as quota:
         client.ensure_quota("US.SPY", set())
     assert quota.value.code == "FUTU_QUOTA_EXCEEDED"
     info = client.symbol("US.SPY")
     assert info.name == "SPDR"
     assert info.listing_date == "1993-01-29"
-
-    symbol_calls = {"count": 0}
-
-    class CountingStub(StubContext):
-        def get_stock_basicinfo(
-            self,
-            market: object,
-            stock_type: object = None,
-            code_list: list[str] | None = None,
-        ) -> tuple[int, object]:
-            symbol_calls["count"] += 1
-            return super().get_stock_basicinfo(market, stock_type, code_list)
-
-    cached_client = FutuQuoteClient(
-        "127.0.0.1",
-        11111,
-        context_factory=lambda: CountingStub([]),
-        monotonic=clock.monotonic,
-        sleep=clock.sleep,
-    )
-    assert cached_client.symbol("US.SPY").name == "SPDR"
-    assert cached_client.symbol("US.SPY").name == "SPDR"
-    assert symbol_calls["count"] == 1
+    assert client.symbol("US.SPY").name == "SPDR"
+    assert len(calls) == 5
     clock.now += 301
-    assert cached_client.symbol("US.SPY").name == "SPDR"
-    assert symbol_calls["count"] == 2
+    assert client.symbol("US.SPY").name == "SPDR"
+    assert len(calls) == 6
 
-    class Denied(StubContext):
-        def request_history_kline(
-            self, *args: object, **kwargs: object
-        ) -> tuple[int, object, object]:
-            del args, kwargs
-            return -1, "没有权限查看行情", None
+    daily_calls: list[str] = []
 
-    denied = FutuQuoteClient(
-        "127.0.0.1", 11111, context_factory=lambda: Denied([]), sleep=clock.sleep
+    def daily_sender(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: bytes | None,
+    ) -> HttpResult:
+        del method, headers, body
+        daily_calls.append(url)
+        return HttpResult(
+            200,
+            {},
+            {
+                "ret_code": 0,
+                "data": {
+                    "kline_list": [bar(first)],
+                    "volume_precision": 0,
+                },
+                "pagination": {"has_more": False},
+            },
+        )
+
+    daily = FutuQuoteClient(
+        api_key="app-key",
+        private_key_pem=pem,
+        sender=daily_sender,  # type: ignore[arg-type]
+        sleep=clock.sleep,
+        sync_clock=False,
+        rate_limit=50,
+    )
+    daily_rows = daily.history_rows(
+        "US.SPY", date(2024, 1, 2), date(2024, 1, 2), "1d", "none"
+    )
+    assert daily_rows[0]["time_key"] == "2024-01-02 00:00:00"
+    assert "end=2024-01-02" in daily_calls[0]
+    assert "ktype=2" in daily_calls[0]
+    assert "autype=0" in daily_calls[0]
+
+    def denied(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: bytes | None,
+    ) -> HttpResult:
+        del method, url, headers, body
+        return HttpResult(
+            200,
+            {},
+            {
+                "ret_code": -9,
+                "ret_msg": "没有权限查看行情",
+                "error": {"code": "permission_denied"},
+            },
+        )
+
+    denied_client = FutuQuoteClient(
+        api_key="app-key",
+        private_key_pem=pem,
+        sender=denied,  # type: ignore[arg-type]
+        sleep=clock.sleep,
+        sync_clock=False,
     )
     with pytest.raises(DataError) as permission:
-        denied.history_rows("US.SPY", date(2024, 1, 2), date(2024, 1, 2), "1d", "qfq")
+        denied_client.history_rows(
+            "US.SPY", date(2024, 1, 2), date(2024, 1, 2), "1d", "none"
+        )
     assert permission.value.code == "FUTU_PERMISSION_DENIED"
 
     failures = {"count": 0}
 
-    def factory() -> StubContext:
+    def down(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: bytes | None,
+    ) -> HttpResult:
+        del method, url, headers, body
         failures["count"] += 1
-        raise ConnectionError("opend refused")
+        raise ConnectionError("webapi refused")
 
-    down = FutuQuoteClient(
-        "127.0.0.1", 11111, context_factory=factory, sleep=lambda _seconds: None
+    down_client = FutuQuoteClient(
+        api_key="app-key",
+        private_key_pem=pem,
+        sender=down,  # type: ignore[arg-type]
+        sleep=lambda _seconds: None,
+        sync_clock=False,
     )
     with pytest.raises(DataError) as unavailable:
-        down.history_rows("US.SPY", date(2024, 1, 2), date(2024, 1, 2), "1d", "none")
+        down_client.history_rows(
+            "US.SPY", date(2024, 1, 2), date(2024, 1, 2), "1d", "none"
+        )
     assert unavailable.value.code == "DATA_SOURCE_UNAVAILABLE"
     assert failures["count"] == 3

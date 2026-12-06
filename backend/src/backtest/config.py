@@ -17,9 +17,12 @@ class Settings(BaseSettings):
     oidc_issuer: str = ""
     oidc_client_id: str = "backtest"
     oidc_client_secret: str = Field(default="", repr=False)
-    futu_opend_host: str = "127.0.0.1"
-    futu_opend_port: int = 11111
-    futu_rate_limit_per_30s: int = 50
+    futu_api_base: str = "https://webapi.futunn.com"
+    futu_api_key: str = Field(default="", repr=False)
+    futu_api_private_key: str = Field(default="", repr=False)
+    futu_api_private_key_file: str = ""
+    futu_api_sign_alg: Literal["Ed25519", "RSA-SHA256"] = "Ed25519"
+    futu_rate_limit_per_30s: int = 40
     futu_time_key_semantics: Literal["bar_start", "bar_end"] = "bar_start"
     job_timeout_seconds: int = 600
     max_active_jobs_per_user: int = 3

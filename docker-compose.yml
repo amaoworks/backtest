@@ -16,9 +16,12 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-backtest}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
-      FUTU_OPEND_HOST: ${FUTU_OPEND_HOST:-opend}
-      FUTU_OPEND_PORT: ${FUTU_OPEND_PORT:-11111}
-      FUTU_RATE_LIMIT_PER_30S: ${FUTU_RATE_LIMIT_PER_30S:-50}
+      FUTU_API_BASE: ${FUTU_API_BASE:-https://webapi.futunn.com}
+      FUTU_API_KEY: ${FUTU_API_KEY:-}
+      FUTU_API_PRIVATE_KEY: ${FUTU_API_PRIVATE_KEY:-}
+      FUTU_API_PRIVATE_KEY_FILE: ${FUTU_API_PRIVATE_KEY_FILE:-}
+      FUTU_API_SIGN_ALG: ${FUTU_API_SIGN_ALG:-Ed25519}
+      FUTU_RATE_LIMIT_PER_30S: ${FUTU_RATE_LIMIT_PER_30S:-40}
       FUTU_TIME_KEY_SEMANTICS: ${FUTU_TIME_KEY_SEMANTICS:-bar_start}
       ENGINE: ${ENGINE:-nautilus}
     ports:
@@ -40,27 +43,3 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
-  opend:
-    profiles: ["opend"]
-    image: ${OPEND_IMAGE:-backtest-opend:local}
-    build:
-      context: ./futu-opend
-    restart: unless-stopped
-    environment:
-      FUTU_ACCOUNT_ID: ${FUTU_ACCOUNT_ID:-}
-      FUTU_ACCOUNT_PWD_MD5: ${FUTU_ACCOUNT_PWD_MD5:-}
-      FUTU_OPEND_VER: ${FUTU_OPEND_VER:-10.9.6908}
-      FUTU_LANG: ${FUTU_LANG:-chs}
-      FUTU_LOG_LEVEL: ${FUTU_LOG_LEVEL:-info}
-      FUTU_AUTO_HOLD_QUOTE_RIGHT: ${FUTU_AUTO_HOLD_QUOTE_RIGHT:-1}
-    expose: ["11111"]
-    ports:
-      - "127.0.0.1:${FUTU_OPEND_HOST_PORT:-11111}:11111"
-      - "127.0.0.1:${FUTU_OPEND_TELNET_HOST_PORT:-22222}:22222"
-    volumes:
-      - opend-bin:/opt/FutuOpenD
-      - opend-data:/home/futu/.com.futunn.FutuOpenD
-
-volumes:
-  opend-bin:
-  opend-data:

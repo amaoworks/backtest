@@ -9,7 +9,7 @@ const healthSchema = z.object({
   status: z.enum(["ok", "degraded"]),
   database: componentSchema,
   worker: componentSchema,
-  opend: componentSchema,
+  futu: componentSchema,
 });
 
 export type HealthResponse = z.infer<typeof healthSchema>;

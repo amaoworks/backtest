@@ -204,7 +204,7 @@ def _probe(
     try:
         quota = requests.call(lambda stop: client.quota(stop=stop), check)
     except Exception as error:
-        logger.warning("OpenD health probe failed: %s", error)
+        logger.warning("Futu WebAPI health probe failed: %s", error)
         quota = None
     if quota is not None:
         status = "ok"
@@ -231,8 +231,11 @@ def main() -> None:
     settings = Settings()
     logging.basicConfig(level=settings.log_level)
     client = FutuQuoteClient(
-        settings.futu_opend_host,
-        settings.futu_opend_port,
+        api_base=settings.futu_api_base,
+        api_key=settings.futu_api_key,
+        private_key_pem=settings.futu_api_private_key,
+        private_key_file=settings.futu_api_private_key_file,
+        sign_alg=settings.futu_api_sign_alg,
         rate_limit=settings.futu_rate_limit_per_30s,
     )
     stop = threading.Event()

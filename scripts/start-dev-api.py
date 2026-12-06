@@ -55,8 +55,11 @@ def serve_dev_api() -> int:
 
         settings = app.state.settings
         client = FutuQuoteClient(
-            settings.futu_opend_host,
-            settings.futu_opend_port,
+            api_base=settings.futu_api_base,
+            api_key=settings.futu_api_key,
+            private_key_pem=settings.futu_api_private_key,
+            private_key_file=settings.futu_api_private_key_file,
+            sign_alg=settings.futu_api_sign_alg,
             rate_limit=settings.futu_rate_limit_per_30s,
         )
         stop = threading.Event()

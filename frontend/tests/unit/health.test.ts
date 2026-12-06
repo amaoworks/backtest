@@ -5,7 +5,7 @@ const healthy = {
   status: "ok",
   database: { status: "ok", detail: null },
   worker: { status: "down", detail: "没有 worker 心跳" },
-  opend: { status: "down", detail: "尚未检查富途行情" },
+  futu: { status: "down", detail: "尚未检查富途行情" },
 };
 
 afterEach(() => {

@@ -35,17 +35,3 @@ jobs:
           push: true
           tags: ${{ steps.app_meta.outputs.tags }}
           labels: ${{ steps.app_meta.outputs.labels }}
-      - uses: docker/metadata-action@v5
-        id: opend_meta
-        with:
-          images: ghcr.io/${{ github.repository }}-opend
-          flavor: latest=false
-          tags: |
-            type=ref,event=tag
-            type=sha,format=long,enable=${{ github.event_name == 'workflow_dispatch' }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: ./futu-opend
-          push: true
-          tags: ${{ steps.opend_meta.outputs.tags }}
-          labels: ${{ steps.opend_meta.outputs.labels }}
