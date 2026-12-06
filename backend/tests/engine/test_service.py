@@ -4,6 +4,7 @@ from math import fsum
 from pathlib import Path
 
 import pytest
+from nautilus_trader.model.objects import QUANTITY_MAX
 
 from backtest.engine.nautilus import NautilusEngine
 from backtest.engine.reference import ReferenceEngine
@@ -16,6 +17,7 @@ from backtest.results.export import (
     write_error,
     write_result_tree,
 )
+from backtest.strategies.dca import Dca, DcaParameters
 from backtest.strategies.schemas import (
     BuyHold,
     IntradayParameters,
@@ -52,6 +54,42 @@ def test_native_tracks_cash_at_whole_share_boundaries(
     native = NautilusEngine().run(snapshot, config).days[0].bars[0]
     assert reference.position == native.position > 0
     assert native.pnl_b == pytest.approx(reference.pnl_b, abs=1e-6, rel=0)
+
+
+@pytest.mark.parametrize("accumulate", [False, True])
+def test_default_engine_completes_orders_beyond_native_quantity_limit(
+    monkeypatch: pytest.MonkeyPatch, accumulate: bool
+) -> None:
+    monkeypatch.delenv("ENGINE", raising=False)
+    snapshot = scenario([candle(0.000001)] * 3)
+    config = RunConfig(
+        start=snapshot.bars[0].trading_date,
+        end=snapshot.bars[-1].trading_date,
+        capital=1_000_000_000,
+        fee_bps=0,
+        slippage_bps=0,
+        strategy=(
+            Dca(params=DcaParameters(interval_bars=1, amount=20_000_000))
+            if accumulate
+            else BuyHold()
+        ),
+    )
+    result, overview = run_with_overview(snapshot, config, CONTEXT)
+    assert result["meta"]["engine"]["name"] == "reference"
+    assert any(
+        "NautilusTrader 上限" in warning for warning in result["meta"]["warnings"]
+    )
+    assert result["summary"]["maxPosition"] > QUANTITY_MAX
+    if accumulate:
+        assert (
+            max(event["quantity"] for day in result["days"] for event in day["events"])
+            <= QUANTITY_MAX
+        )
+    monkeypatch.setenv("ENGINE", "reference")
+    reference, reference_overview = run_with_overview(snapshot, config, CONTEXT)
+    assert result["days"] == reference["days"]
+    assert result["summary"] == reference["summary"]
+    assert overview == reference_overview
 
 
 @pytest.mark.parametrize("engine_env", [None, "reference"])

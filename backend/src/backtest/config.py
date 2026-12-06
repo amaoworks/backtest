@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     max_range_5m_days: int = 366
     max_range_1d_days: int = 7300
     database_url: str = ""
-    app_version: str = "0.2.0"
+    app_version: str = "0.2.1"
 
     def sqlite_url(self) -> str:
         if self.database_url:

@@ -209,8 +209,7 @@ class FutuQuoteClient:
                 data.get("kline_list"), period, precision, start, end
             ):
                 found.setdefault(str(row["time_key"]), row)
-            pagination = payload.get("pagination")
-            page_map = _mapping(pagination, "") if isinstance(pagination, dict) else {}
+            page_map = _mapping(payload.get("pagination"), "")
             if page_map.get("has_more") is not True:
                 break
             token = page_map.get("next_page_token")
@@ -322,11 +321,7 @@ class FutuQuoteClient:
             last_result = result
             kind = _classify(result)
             if kind == "ok":
-                if not isinstance(result.payload, dict):
-                    raise DataError(
-                        "DATA_SOURCE_UNAVAILABLE", "富途返回了无法解析的响应。"
-                    )
-                return cast(dict[str, object], result.payload)
+                return _mapping(result.payload, "富途返回了无法解析的响应。")
             if kind == "clock":
                 if self._sync_clock and not resynced:
                     with self._lock:
@@ -429,12 +424,13 @@ class FutuQuoteClient:
             with self._lock:
                 self._clock_ready = True
             return
-        if result.status != 200 or not isinstance(result.payload, dict):
+        payload = _object_map(result.payload)
+        if result.status != 200 or payload is None:
             logger.warning("futu server time sync returned status %s", result.status)
             with self._lock:
                 self._clock_ready = True
             return
-        raw = cast(dict[str, object], result.payload).get("server_time_ms")
+        raw = payload.get("server_time_ms")
         try:
             server_ms = int(str(raw))
         except (TypeError, ValueError):
@@ -576,9 +572,9 @@ def _classify(result: HttpResult) -> str:
         return "retry"
     if err_code in {"rate_limited", "history_quota_busy", "quota_unavailable"}:
         return "retry"
-    if ret in {0, None} and result.status == 200 and isinstance(result.payload, dict):
-        payload = cast(dict[str, object], result.payload)
-        if ret == 0 or "data" in payload:
+    if ret in {0, None} and result.status == 200:
+        payload = _object_map(result.payload)
+        if payload is not None and (ret == 0 or "data" in payload):
             return "ok"
     return "error"
 
@@ -650,9 +646,14 @@ def _cursor(value: object) -> str:
     return str(value)
 
 
+def _object_map(value: object) -> dict[str, object] | None:
+    return cast(dict[str, object], value) if isinstance(value, dict) else None
+
+
 def _mapping(value: object, message: str) -> dict[str, object]:
-    if isinstance(value, dict):
-        return cast(dict[str, object], value)
+    mapping = _object_map(value)
+    if mapping is not None:
+        return mapping
     if message:
         raise DataError("DATA_SOURCE_UNAVAILABLE", message)
     return {}

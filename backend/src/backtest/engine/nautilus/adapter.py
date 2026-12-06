@@ -22,7 +22,7 @@ from nautilus_trader.model.enums import (
 from nautilus_trader.model.events import OrderFilled
 from nautilus_trader.model.identifiers import InstrumentId, Symbol, Venue
 from nautilus_trader.model.instruments import Equity, Instrument
-from nautilus_trader.model.objects import Currency, Money, Price, Quantity
+from nautilus_trader.model.objects import QUANTITY_MAX, Currency, Money, Price, Quantity
 from nautilus_trader.model.orders import Order as NautilusOrder
 from nautilus_trader.trading.strategy import Strategy
 
@@ -30,6 +30,7 @@ from backtest.data.snapshot import Snapshot
 from backtest.engine.base import (
     BacktestError,
     DayResult,
+    EngineQuantityLimitError,
     RawResult,
     RunWindow,
     prepare_window,
@@ -129,12 +130,18 @@ class BarStrategy(Strategy):
             self.days.append(day)
 
     def match(self, order: Order, price: float, extra: float) -> Fill:
+        instrument_id = self.bar_type.instrument_id
+        size = order.quantity
+        if order.side == "BUY":
+            size += int(self.portfolio.net_position(instrument_id))
+        if size > QUANTITY_MAX:
+            raise EngineQuantityLimitError("委托或持仓股数超过 NautilusTrader 上限。")
         self.fill_model.price = price
         self.fee_model.extra = extra
         self.fills.clear()
         side = OrderSide.BUY if order.side == "BUY" else OrderSide.SELL
         native_order = self.order_factory.market(
-            instrument_id=self.bar_type.instrument_id,
+            instrument_id=instrument_id,
             order_side=side,
             quantity=Quantity(order.quantity, 0),
         )

@@ -167,18 +167,18 @@ def simulate_signals(
         side = "SELL" if holding_limit else signal(index, bool(ledger.position))
         if side is None:
             return
-        size = (
-            ledger.position
-            if side == "SELL"
-            else sizing.quantity(ledger, ledger.execution.market("BUY", bar.close))
-        )
-        if size:
-            pending = ledger.order(side, bar.close, size, bar_index)
-            code = "SIGNAL_ENTRY" if side == "BUY" else "SIGNAL_EXIT"
-            reason = "收盘信号，下一根 K 线开盘模拟执行。当前价格和股数为信号时估算。"
-            if holding_limit:
-                code = "MAX_HOLDING_BARS"
-                reason = "已达到最大持仓 K 线数，下一根 K 线开盘出场。"
-            events.append(pending.event("submit", bar_index, code, reason))
+        if side == "SELL":
+            size = ledger.position
+        elif sizing.shares is not None:
+            size = sizing.shares
+        else:
+            size = sizing.quantity(ledger, ledger.execution.market("BUY", bar.close))
+        pending = ledger.order(side, bar.close, size, bar_index)
+        code = "SIGNAL_ENTRY" if side == "BUY" else "SIGNAL_EXIT"
+        reason = "收盘信号，下一根 K 线开盘模拟执行。当前价格和股数为信号时估算。"
+        if holding_limit:
+            code = "MAX_HOLDING_BARS"
+            reason = "已达到最大持仓 K 线数，下一根 K 线开盘出场。"
+        events.append(pending.event("submit", bar_index, code, reason))
 
     return simulate_bars(window, ledger, benchmark, on_bar)

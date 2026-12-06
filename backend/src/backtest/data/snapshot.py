@@ -12,6 +12,12 @@ type Adjustment = Literal["qfq", "none", "unknown"]
 type DataSource = Literal["futu", "upload", "prototype"]
 
 
+def _hash_price(value: float) -> str:
+    rounded = f"{value:.6f}"
+    # Keep existing hashes for prices already represented exactly at six decimals.
+    return rounded if float(rounded) == value else repr(value)
+
+
 @dataclass(frozen=True, slots=True)
 class Bar:
     trading_date: date
@@ -47,9 +53,16 @@ class Snapshot:
             f"{self.symbol}|{self.period}|{self.adjustment}|{self.session}\n".encode()
         )
         for bar in bars:
+            # Assign both cases new encodings so neither can reuse an ambiguous snapshot.
+            if bar.volume is None:
+                volume = "missing"
+            elif bar.volume == 0:
+                volume = "0.0"
+            else:
+                volume = str(float(bar.volume))
             line = (
-                f"{bar.ts_close}|{bar.open:.6f}|{bar.high:.6f}|"
-                f"{bar.low:.6f}|{bar.close:.6f}|{bar.volume or ''}\n"
+                f"{bar.ts_close}|{_hash_price(bar.open)}|{_hash_price(bar.high)}|"
+                f"{_hash_price(bar.low)}|{_hash_price(bar.close)}|{volume}\n"
             )
             digest.update(line.encode())
         return digest.hexdigest()

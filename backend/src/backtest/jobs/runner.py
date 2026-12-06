@@ -52,7 +52,7 @@ def child_entry(
         result, overview = run_with_overview(
             snapshot,
             config,
-            ResultContext(job_id, app_version, utcnow()),
+            ResultContext(job_id, app_version, utcnow(), snapshot_hash=digest),
         )
         result["meta"]["warnings"] = [*warnings, *result["meta"]["warnings"]]
         write_result_tree(destination, result, overview)

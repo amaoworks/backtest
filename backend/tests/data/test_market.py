@@ -1,5 +1,7 @@
 import json
+from dataclasses import replace
 from datetime import date, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -609,6 +611,55 @@ def test_snapshot_hash_keeps_warmup_separate_and_rerun_matches(
         first = result_json(run_backtest(restored, config, context))
         second = result_json(run_backtest(restored, config, context))
         assert first == second
+
+
+def test_snapshot_distinguishes_missing_and_zero_volume_from_legacy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    day = date(2024, 1, 2)
+    base = _bars(_daily_rows([day], 50))[0]
+    zero = Snapshot("US.SPY", "1d", "none", "futu", (replace(base, volume=0.0),))
+    missing = replace(zero, bars=(replace(base, volume=None),))
+    legacy_digest = sha256(
+        f"US.SPY|1d|none|RTH\n{base.ts_close}|{base.open:.6f}|{base.high:.6f}|"
+        f"{base.low:.6f}|{base.close:.6f}|\n".encode()
+    ).hexdigest()
+    zero_digest = store_snapshot(tmp_path, zero)
+    snapshots = tmp_path / "snapshots"
+    legacy_dir = snapshots / legacy_digest[:2]
+    legacy_dir.mkdir(exist_ok=True)
+    for suffix in (".parquet", ".json"):
+        (snapshots / zero_digest[:2] / f"{zero_digest}{suffix}").rename(
+            legacy_dir / f"{legacy_digest}{suffix}"
+        )
+
+    missing_digest = store_snapshot(tmp_path, missing)
+    assert store_snapshot(tmp_path, zero) == zero_digest
+    assert len({legacy_digest, zero_digest, missing_digest}) == 3
+    assert load_snapshot(tmp_path, missing_digest).bars == missing.bars
+    assert load_snapshot(tmp_path, zero_digest).bars == zero.bars
+    legacy = load_snapshot(tmp_path, legacy_digest)
+    assert legacy.bars == zero.bars
+
+    monkeypatch.setenv("ENGINE", "reference")
+    config = RunConfig(start=day, end=day, capital=1000, strategy=BuyHold())
+    context = ResultContext(
+        "rerun", "0.2.0", datetime(2026, 1, 1, tzinfo=ET), legacy_digest
+    )
+    result = run_backtest(legacy, config, context)
+    assert result["meta"]["data"]["snapshotHash"] == legacy_digest
+    assert result["meta"]["data"]["marketHash"] == zero_digest
+
+
+def test_snapshot_distinguishes_prices_below_six_decimal_places(tmp_path: Path) -> None:
+    day = date(2024, 1, 2)
+    bars = _bars(_daily_rows([day], 50))
+    first = Snapshot("US.SPY", "1d", "none", "futu", bars)
+    second = replace(first, bars=(replace(bars[0], close=50.0000001),))
+    first_digest = store_snapshot(tmp_path, first)
+    second_digest = store_snapshot(tmp_path, second)
+    assert first_digest != second_digest
+    assert load_snapshot(tmp_path, second_digest).bars == second.bars
 
 
 def test_futu_client_pages_quota_and_rate_limit() -> None:

@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
 from typing import Any
@@ -5,6 +6,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from backtest.engine.base import RawResult
 from backtest.engine.nautilus import NautilusEngine
 from backtest.engine.reference import ReferenceEngine
 from backtest.strategies.indicators import atr, bollinger_bands, ema, macd, rsi
@@ -13,6 +15,7 @@ from backtest.strategies.schemas import Period
 
 from .samples import candle, scenario
 from .test_rules import events, run
+from .test_rules import run_case as run_case
 
 
 def condition(left: Any, op: str, right: Any) -> dict[str, Any]:
@@ -178,6 +181,35 @@ def test_or_waits_for_every_operand_and_missing_volume() -> None:
         engine=ReferenceEngine(),
     )
     assert not events(result)
+
+
+@pytest.mark.parametrize(
+    "sizing", [{"type": "shares", "value": 1}, {"type": "cash_pct", "value": 100}]
+)
+@pytest.mark.parametrize("opening", [90, 120])
+def test_buy_affordability_is_decided_at_open(
+    sizing: dict[str, object], opening: float, run_case: Callable[..., RawResult]
+) -> None:
+    strategy = RuleBuilder(
+        params=RuleParameters.model_validate(
+            {
+                **DEFAULT_RULE.model_dump(),
+                "indicators": [],
+                "entry": group(condition(1, ">", 0)),
+                "exit": group(condition(0, ">", 1)),
+                "sizing": sizing,
+            }
+        )
+    )
+    market = scenario([candle(110), candle(opening)])
+    submitted, executed = events(run_case(market, strategy, capital=100, slip=0))
+    assert submitted.reason_code == "SIGNAL_ENTRY"
+    assert executed.order_id == submitted.order_id
+    assert executed.price == opening
+    if opening == 90:
+        assert executed.kind == "fill" and executed.quantity == 1
+    else:
+        assert executed.kind == "cancel" and executed.reason_code == "INSUFFICIENT_CASH"
 
 
 @pytest.mark.parametrize(

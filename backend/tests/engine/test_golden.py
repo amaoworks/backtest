@@ -27,6 +27,12 @@ EXTRACTOR = (
     Path(__file__).resolve().parents[3] / "scripts" / "extract-prototype-golden.mjs"
 )
 CONTEXT = ResultContext("golden", "0.1.0", datetime(2026, 4, 6, tzinfo=UTC))
+G07_BUY_ATTEMPTS = {
+    "2026-05-14": ("submit", "SIGNAL_ENTRY", 99.73, 1),
+    "2026-05-15": ("cancel", "INSUFFICIENT_CASH", 99.849966, 1),
+    "2026-09-21": ("submit", "SIGNAL_ENTRY", 120.37, 2),
+    "2026-09-22": ("cancel", "INSUFFICIENT_CASH", 120.704136, 2),
+}
 
 
 def prototype_config(original: dict[str, Any]) -> RunConfig:
@@ -104,8 +110,18 @@ def test_engine_matches_prototype(case: str, engine: Engine) -> None:
             assert bar["position"] == values[0]
             assert bar["pnlA"] == pytest.approx(values[1], abs=1e-6, rel=0)
             assert bar["pnlB"] == pytest.approx(values[2], abs=1e-6, rel=0)
+        actual_events = day["events"]
+        if case == "G07" and day["date"] in G07_BUY_ATTEMPTS:
+            # The prototype skipped these signals based on the closing price.
+            kind, reason, price, order_id = G07_BUY_ATTEMPTS[day["date"]]
+            attempted, *actual_events = actual_events
+            assert (attempted["kind"], attempted["reasonCode"]) == (kind, reason)
+            assert attempted["side"] == "BUY"
+            assert attempted["quantity"] == attempted["barIndex"] == 0
+            assert attempted["price"] == pytest.approx(price)
+            assert attempted["orderId"] == order_id
         for event, expected_event in zip(
-            day["events"], expected_day["events"], strict=True
+            actual_events, expected_day["events"], strict=True
         ):
             for key in ("kind", "side", "barIndex", "quantity"):
                 assert event[key] == expected_event[key], key

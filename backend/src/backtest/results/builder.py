@@ -96,6 +96,7 @@ class ResultContext:
     job_id: str
     app_version: str
     created_at: datetime
+    snapshot_hash: str | None = None
 
 
 def serialize_bar(state: BarState) -> ResultBar:
@@ -199,7 +200,8 @@ def build_result(
                 "symbol": snapshot.symbol,
                 "period": snapshot.period,
                 "adjustment": snapshot.adjustment,
-                "snapshotHash": snapshot.content_hash(warmup + market),
+                "snapshotHash": context.snapshot_hash
+                or snapshot.content_hash(warmup + market),
                 "marketHash": market_hash,
                 "warmupBars": len(warmup),
             },

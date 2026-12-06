@@ -48,6 +48,11 @@ class BacktestError(ValueError):
         self.code = code
 
 
+class EngineQuantityLimitError(BacktestError):
+    def __init__(self, message: str) -> None:
+        super().__init__("ENGINE_ERROR", message)
+
+
 @dataclass(frozen=True, slots=True)
 class Event:
     kind: EventKind
