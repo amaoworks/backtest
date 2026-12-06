@@ -5,9 +5,14 @@
 面向 1–5 位用户的独立部署回测工具，支持导入 CSV 或通过富途 WebAPI 拉取美股 / ETF 历史行情运行策略回测。
 
 - 引擎选型说明：[ADR 0001](docs/adr/0001-engine-choice.md)
+- [内置策略与规则 JSON](docs/strategies.md)
 - 数据恢复步骤：[恢复演练](docs/restore-data.md)
 - CI 检查流程：[ci.yml](.github/workflows/ci.yml)
 - 镜像发布流程：[release.yml](.github/workflows/release.yml)
+
+## 策略
+
+工作台提供买入持有、双均线交叉、日内做 T、RSI 超卖超买、布林带回归、唐奇安通道突破和固定金额定投。选择「规则构建器」可从模板开始，编辑指标、买卖条件、仓位和风控。当前配置可保存为预设，之后可载入、覆盖或删除。
 
 ## 快速启动
 

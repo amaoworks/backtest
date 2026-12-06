@@ -350,6 +350,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/chart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Job Chart */
+        get: operations["getJobChart"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/{job_id}/export/trades.csv": {
         parameters: {
             query?: never;
@@ -551,12 +568,193 @@ export interface components {
             /** @default unknown */
             adjustment: components["schemas"]["Adjustment"];
         };
+        /** Bollinger */
+        Bollinger: {
+            params?: components["schemas"]["BollingerParameters"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            id: "bollinger";
+        };
+        /** BollingerIndicator */
+        BollingerIndicator: {
+            /** Name */
+            name: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "bollinger";
+            /**
+             * Component
+             * @enum {string}
+             */
+            component: "upper" | "middle" | "lower";
+            /** Period */
+            period: number;
+            /** 标准差倍数 */
+            deviations: number;
+        };
+        /** BollingerParameters */
+        BollingerParameters: {
+            /**
+             * 止损（%，0 关闭）
+             * @default 0
+             */
+            stop_loss_pct: number;
+            /**
+             * 止盈（%，0 关闭）
+             * @default 0
+             */
+            take_profit_pct: number;
+            /**
+             * 单次投入（可用现金 %）
+             * @default 100
+             */
+            allocation_pct: number;
+            /**
+             * 布林带周期
+             * @default 20
+             */
+            period: number;
+            /**
+             * 标准差倍数
+             * @default 2
+             */
+            deviations: number;
+        };
+        /** Breakout */
+        Breakout: {
+            params?: components["schemas"]["BreakoutParameters"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            id: "breakout";
+        };
+        /** BreakoutParameters */
+        BreakoutParameters: {
+            /**
+             * 止损（%，0 关闭）
+             * @default 0
+             */
+            stop_loss_pct: number;
+            /**
+             * 止盈（%，0 关闭）
+             * @default 0
+             */
+            take_profit_pct: number;
+            /**
+             * 单次投入（可用现金 %）
+             * @default 100
+             */
+            allocation_pct: number;
+            /**
+             * 通道周期
+             * @default 20
+             */
+            period: number;
+        };
+        /** BuyHold */
+        BuyHold: {
+            params?: components["schemas"]["HoldParameters"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            id: "buy_hold";
+        };
+        /** CashSizing */
+        CashSizing: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "cash_pct";
+            /** 单次投入（可用现金 %） */
+            value: number;
+        };
+        /** CatalogParameter */
+        CatalogParameter: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "integer" | "number" | "enum";
+            /** Default */
+            default: number | string;
+            /** Min */
+            min?: number | null;
+            /** Max */
+            max?: number | null;
+            /** Step */
+            step?: number | null;
+            /** Choices */
+            choices?: components["schemas"]["ParameterChoice"][] | null;
+        };
+        /** CatalogRule */
+        CatalogRule: {
+            /** Expr */
+            expr: string;
+            /** Message */
+            message: string;
+        };
+        /** CatalogStrategy */
+        CatalogStrategy: {
+            id: components["schemas"]["StrategyId"];
+            /** Name */
+            name: string;
+            /** Periods */
+            periods: components["schemas"]["Period"][];
+            /** Description */
+            description: string;
+            /** Params */
+            params: components["schemas"]["CatalogParameter"][];
+            /** Rules */
+            rules: components["schemas"]["CatalogRule"][];
+            /** Editor */
+            editor?: string | null;
+            /** Default Params */
+            default_params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Params Schema */
+            params_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Summary */
+            summary?: components["schemas"]["SummaryPart"][] | null;
+            /** Preset Name */
+            preset_name?: string | null;
+        };
+        /** @enum {string} */
+        Comparison: "<" | "<=" | ">" | ">=";
         /** ComponentStatus */
         ComponentStatus: {
             /** Status */
             status: string;
             /** Detail */
             detail?: string | null;
+        };
+        /** ConditionGroup */
+        ConditionGroup: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "group";
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "and" | "or";
+            /** Conditions */
+            conditions: (components["schemas"]["RuleCondition"] | components["schemas"]["ConditionGroup"])[];
         };
         /** DataIn */
         DataIn: {
@@ -574,6 +772,38 @@ export interface components {
             /** Upload Id */
             upload_id?: string | null;
         };
+        /** Dca */
+        Dca: {
+            params?: components["schemas"]["DcaParameters"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            id: "dca";
+        };
+        /** DcaParameters */
+        DcaParameters: {
+            /**
+             * 止损（%，0 关闭）
+             * @default 0
+             */
+            stop_loss_pct: number;
+            /**
+             * 止盈（%，0 关闭）
+             * @default 0
+             */
+            take_profit_pct: number;
+            /**
+             * 投入间隔（K 线）
+             * @default 5
+             */
+            interval_bars: number;
+            /**
+             * 每次投入（美元）
+             * @default 500
+             */
+            amount: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -586,6 +816,62 @@ export interface components {
             database: components["schemas"]["ComponentStatus"];
             worker: components["schemas"]["ComponentStatus"];
             futu: components["schemas"]["ComponentStatus"];
+        };
+        /** HoldParameters */
+        HoldParameters: Record<string, never>;
+        Indicator: components["schemas"]["PriceIndicator"] | components["schemas"]["PeriodIndicator"] | components["schemas"]["MacdIndicator"] | components["schemas"]["BollingerIndicator"];
+        /** IndicatorReference */
+        IndicatorReference: {
+            /** Indicator */
+            indicator: string;
+        };
+        /** IntradayParameters */
+        IntradayParameters: {
+            /**
+             * 底仓股数
+             * @default 100
+             */
+            base_shares: number;
+            /**
+             * 每单股数
+             * @default 100
+             */
+            order_shares: number;
+            /**
+             * 最高总持股
+             * @default 200
+             */
+            max_shares: number;
+            /**
+             * 回落买入（美分）
+             * @default 6
+             */
+            entry_cents: number;
+            /**
+             * 反弹止盈（美分）
+             * @default 13
+             */
+            target_cents: number;
+            /**
+             * 额外往返成本（美分/股）
+             * @default 0
+             */
+            cost_cents: number;
+            /**
+             * 限价成交模型
+             * @default through
+             * @enum {string}
+             */
+            fill_rule: "through" | "touch";
+        };
+        /** IntradayT */
+        IntradayT: {
+            params?: components["schemas"]["IntradayParameters"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            id: "intraday_t";
         };
         /** JobIn */
         JobIn: {
@@ -614,10 +900,158 @@ export interface components {
              * @default 2
              */
             slippage_bps: number;
-            /** Strategy */
-            strategy: {
-                [key: string]: unknown;
-            };
+            strategy: components["schemas"]["Strategy"];
+        };
+        /** MacdIndicator */
+        MacdIndicator: {
+            /** Name */
+            name: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "macd";
+            /**
+             * Component
+             * @enum {string}
+             */
+            component: "line" | "signal" | "hist";
+            /** Fast */
+            fast: number;
+            /** Slow */
+            slow: number;
+            /** Signal */
+            signal: number;
+        };
+        Operand: number | components["schemas"]["IndicatorReference"];
+        /** ParameterChoice */
+        ParameterChoice: {
+            /** Value */
+            value: string;
+            /** Label */
+            label: string;
+        };
+        /** @enum {string} */
+        Period: "1d" | "5m";
+        /** PeriodIndicator */
+        PeriodIndicator: {
+            /** Name */
+            name: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "atr" | "ema" | "highest" | "lowest" | "rsi" | "sma";
+            /** Period */
+            period: number;
+        };
+        /** PriceIndicator */
+        PriceIndicator: {
+            /** Name */
+            name: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "close" | "open" | "volume";
+        };
+        /** RsiParameters */
+        RsiParameters: {
+            /**
+             * 止损（%，0 关闭）
+             * @default 0
+             */
+            stop_loss_pct: number;
+            /**
+             * 止盈（%，0 关闭）
+             * @default 0
+             */
+            take_profit_pct: number;
+            /**
+             * 单次投入（可用现金 %）
+             * @default 100
+             */
+            allocation_pct: number;
+            /**
+             * RSI 周期
+             * @default 14
+             */
+            period: number;
+            /**
+             * 超卖阈值
+             * @default 30
+             */
+            oversold: number;
+            /**
+             * 超买阈值
+             * @default 70
+             */
+            overbought: number;
+        };
+        /** RsiReversion */
+        RsiReversion: {
+            params?: components["schemas"]["RsiParameters"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            id: "rsi_reversion";
+        };
+        /** RuleBuilder */
+        RuleBuilder: {
+            params: components["schemas"]["RuleParameters"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            id: "rule_builder";
+        };
+        /** RuleCondition */
+        RuleCondition: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "comparison";
+            /** Op */
+            op: components["schemas"]["Comparison"] | ("cross_up" | "cross_down");
+            left: components["schemas"]["Operand"];
+            right: components["schemas"]["Operand"];
+        };
+        /** RuleParameters */
+        RuleParameters: {
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+            /** Indicators */
+            indicators: components["schemas"]["Indicator"][];
+            entry: components["schemas"]["ConditionGroup"];
+            exit: components["schemas"]["ConditionGroup"];
+            /** Sizing */
+            sizing: components["schemas"]["CashSizing"] | components["schemas"]["ShareSizing"];
+            risk: components["schemas"]["RuleRisk"];
+        };
+        /** RuleRisk */
+        RuleRisk: {
+            /**
+             * 止损（%，0 关闭）
+             * @default 0
+             */
+            stop_loss_pct: number;
+            /**
+             * 止盈（%，0 关闭）
+             * @default 0
+             */
+            take_profit_pct: number;
+            /**
+             * Trailing Stop Pct
+             * @default 0
+             */
+            trailing_stop_pct: number;
+            /** Max Holding Bars */
+            max_holding_bars?: number | null;
         };
         /** SavedStrategyIn */
         SavedStrategyIn: {
@@ -645,10 +1079,64 @@ export interface components {
              * @default 2
              */
             slippage_bps: number;
-            /** Strategy */
-            strategy: {
-                [key: string]: unknown;
-            };
+            strategy: components["schemas"]["Strategy"];
+        };
+        /** ShareSizing */
+        ShareSizing: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "shares";
+            /** Value */
+            value: number;
+        };
+        /** SmaCross */
+        SmaCross: {
+            params?: components["schemas"]["SmaParameters"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            id: "sma_cross";
+        };
+        /** SmaParameters */
+        SmaParameters: {
+            /**
+             * 短均线
+             * @default 10
+             */
+            fast: number;
+            /**
+             * 长均线
+             * @default 30
+             */
+            slow: number;
+            /**
+             * 单次投入（可用现金 %）
+             * @default 100
+             */
+            allocation_pct: number;
+            /**
+             * 止损（%，0 关闭）
+             * @default 0
+             */
+            stop_loss_pct: number;
+            /**
+             * 止盈（%，0 关闭）
+             * @default 0
+             */
+            take_profit_pct: number;
+        };
+        Strategy: components["schemas"]["BuyHold"] | components["schemas"]["SmaCross"] | components["schemas"]["IntradayT"] | components["schemas"]["RsiReversion"] | components["schemas"]["Bollinger"] | components["schemas"]["Breakout"] | components["schemas"]["Dca"] | components["schemas"]["RuleBuilder"];
+        /** @enum {string} */
+        StrategyId: "buy_hold" | "sma_cross" | "intraday_t" | "rsi_reversion" | "bollinger" | "breakout" | "dca" | "rule_builder";
+        /** SummaryPart */
+        SummaryPart: {
+            /** Text */
+            text: string;
+            /** Omit Default */
+            omit_default?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -785,9 +1273,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["CatalogStrategy"][];
                 };
             };
         };
@@ -1435,6 +1921,39 @@ export interface operations {
             path: {
                 job_id: string;
                 day: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getJobChart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
             };
             cookie?: never;
         };

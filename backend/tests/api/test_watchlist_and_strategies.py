@@ -205,3 +205,37 @@ def test_saved_strategies_crud_validation_and_isolation(
         deleted = alice.delete(f"/api/saved-strategies/{preset_id}", headers=HEADERS)
         assert deleted.status_code == 200
         assert alice.get("/api/saved-strategies").json()["items"] == []
+
+
+def test_rule_catalog_and_saved_json_round_trip(api_stack: dict[str, object]) -> None:
+    with closing(_login(api_stack, sub="alice")) as client:
+        catalog = client.get("/api/strategies")
+        assert catalog.status_code == 200
+        definitions = {item["id"]: item for item in catalog.json()}
+        for strategy_id in (
+            "rsi_reversion",
+            "bollinger",
+            "breakout",
+            "dca",
+            "rule_builder",
+        ):
+            assert definitions[strategy_id]["periods"] == ["1d", "5m"]
+        rule = definitions["rule_builder"]
+        assert rule["params_schema"]["properties"]["version"]["const"] == 1
+        document = rule["default_params"]
+        preset = {
+            "name": "规则预设",
+            "period": "1d",
+            "strategy": {"id": "rule_builder", "params": document},
+        }
+        response = client.post("/api/saved-strategies", headers=HEADERS, json=preset)
+        assert response.status_code == 201
+        assert response.json()["params"] == document
+        document["entry"]["conditions"][0]["left"] = {"indicator": "missing"}
+        response = client.post("/api/saved-strategies", headers=HEADERS, json=preset)
+        assert response.status_code == 422
+        stored = client.get("/api/saved-strategies").json()["items"]
+        assert len(stored) == 1
+        assert stored[0]["params"]["entry"]["conditions"][0]["left"] == {
+            "indicator": "fast"
+        }

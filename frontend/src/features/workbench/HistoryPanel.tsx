@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { overlayCompatibility, type CompareSide } from "../../lib/compare";
-import { strategyDisplayName } from "../../lib/form";
+import { strategyDisplayName, type StrategySchema } from "../../lib/form";
 import {
   drawdownPercent,
   formatDateTimeEt,
@@ -20,6 +20,7 @@ const statusLabels: Record<string, string> = {
 
 export function HistoryPanel({
   items,
+  strategies,
   hasMore,
   loadingMore,
   currentJobId,
@@ -36,6 +37,7 @@ export function HistoryPanel({
   onLoadMore,
 }: {
   items: JobView[];
+  strategies: StrategySchema[];
   hasMore: boolean;
   loadingMore: boolean;
   currentJobId: string | null;
@@ -67,17 +69,17 @@ export function HistoryPanel({
         item.label ?? "",
         item.symbol ?? "",
         item.strategy ?? "",
-        strategyDisplayName(item.strategy),
+        strategyDisplayName(strategies, item.strategy),
       ]
         .join(" ")
         .toLowerCase();
       return hay.includes(needle);
     });
-  }, [items, query, statusFilter]);
+  }, [items, query, statusFilter, strategies]);
 
   return (
-    <section className="panel" aria-labelledby="history-title">
-      <div className="panel-head">
+    <section className="history-pane" aria-labelledby="history-title">
+      <div className="pane-bar history-head">
         <div>
           <h2 id="history-title">实验对比与历史</h2>
           <p className="subline">
@@ -131,7 +133,8 @@ export function HistoryPanel({
           </strong>{" "}
           · #参考（
           {referenceJob.label ||
-            strategyDisplayName(referenceJob.strategy)}）{" "}
+            strategyDisplayName(strategies, referenceJob.strategy)}
+          ）{" "}
           <strong className={`num ${tone(referenceJob.summary.netPnl)}`}>
             {signedMoney(referenceJob.summary.netPnl)}
           </strong>{" "}
@@ -192,7 +195,10 @@ export function HistoryPanel({
                       };
                 const isRunning =
                   item.status === "queued" || item.status === "running";
-                const stratName = strategyDisplayName(item.strategy);
+                const stratName = strategyDisplayName(
+                  strategies,
+                  item.strategy,
+                );
 
                 return (
                   <tr

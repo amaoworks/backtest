@@ -1,145 +1,106 @@
-def strategy_catalog() -> list[dict[str, object]]:
-    return [
-        {
-            "id": "buy_hold",
-            "name": "买入持有",
-            "periods": ["1d", "5m"],
-            "description": "在区间第一根 K 线开盘买入，之后不再交易。",
-            "params": [],
-            "rules": [],
-        },
-        {
-            "id": "sma_cross",
-            "name": "双均线交叉",
-            "periods": ["1d", "5m"],
-            "description": "短均线上穿长均线时买入，下穿时卖出。信号在收盘判断，下一根开盘执行。",
-            "params": [
-                {
-                    "key": "fast",
-                    "label": "短均线",
-                    "type": "integer",
-                    "default": 10,
-                    "min": 1,
-                    "max": 499,
-                    "step": 1,
-                },
-                {
-                    "key": "slow",
-                    "label": "长均线",
-                    "type": "integer",
-                    "default": 30,
-                    "min": 2,
-                    "max": 500,
-                    "step": 1,
-                },
-                {
-                    "key": "allocation_pct",
-                    "label": "单次投入（可用现金 %）",
-                    "type": "number",
-                    "default": 100,
-                    "min": 1,
-                    "max": 100,
-                    "step": 0.1,
-                },
-                {
-                    "key": "stop_loss_pct",
-                    "label": "止损（%，0 关闭）",
-                    "type": "number",
-                    "default": 0,
-                    "min": 0,
-                    "max": 99,
-                    "step": 0.1,
-                },
-                {
-                    "key": "take_profit_pct",
-                    "label": "止盈（%，0 关闭）",
-                    "type": "number",
-                    "default": 0,
-                    "min": 0,
-                    "max": 500,
-                    "step": 0.1,
-                },
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+from backtest.strategies.parameters import Period
+from backtest.strategies.registry import SummaryPart, strategies
+from backtest.strategies.schemas import StrategyId
+
+
+class ParameterChoice(BaseModel):
+    value: str
+    label: str
+
+
+class CatalogParameter(BaseModel):
+    key: str
+    label: str
+    type: Literal["integer", "number", "enum"]
+    default: int | float | str
+    min: int | float | None = None
+    max: int | float | None = None
+    step: int | float | None = None
+    choices: list[ParameterChoice] | None = None
+
+
+class CatalogRule(BaseModel):
+    expr: str
+    message: str
+
+
+class CatalogStrategy(BaseModel):
+    id: StrategyId
+    name: str
+    periods: list[Period]
+    description: str
+    params: list[CatalogParameter]
+    rules: list[CatalogRule]
+    editor: str | None = None
+    default_params: dict[str, object] | None = None
+    params_schema: dict[str, object] | None = None
+    summary: list[SummaryPart] | None = None
+    preset_name: str | None = None
+
+
+def _parameter(key: str, schema: dict[str, Any], default: Any) -> CatalogParameter:
+    common = {"key": key, "label": schema["title"], "default": default}
+    if "enum" in schema:
+        labels = schema.get("choice_labels", {})
+        return CatalogParameter(
+            **common,
+            type="enum",
+            choices=[
+                ParameterChoice(value=value, label=labels.get(value, value))
+                for value in schema["enum"]
             ],
-            "rules": [
-                {"expr": "fast < slow", "message": "短均线周期必须小于长均线周期。"}
-            ],
-        },
-        {
-            "id": "intraday_t",
-            "name": "日内做 T",
-            "periods": ["5m"],
-            "description": "持有底仓，盘中回落买入、反弹卖出，尾盘恢复底仓。只支持 5 分钟线。",
-            "params": [
-                {
-                    "key": "base_shares",
-                    "label": "底仓股数",
-                    "type": "integer",
-                    "default": 100,
-                    "min": 0,
-                    "max": 10000,
-                    "step": 1,
-                },
-                {
-                    "key": "order_shares",
-                    "label": "每单股数",
-                    "type": "integer",
-                    "default": 100,
-                    "min": 1,
-                    "max": 10000,
-                    "step": 1,
-                },
-                {
-                    "key": "max_shares",
-                    "label": "最高总持股",
-                    "type": "integer",
-                    "default": 200,
-                    "min": 1,
-                    "max": 20000,
-                    "step": 1,
-                },
-                {
-                    "key": "entry_cents",
-                    "label": "回落买入（美分）",
-                    "type": "integer",
-                    "default": 6,
-                    "min": 1,
-                    "max": 20000,
-                    "step": 1,
-                },
-                {
-                    "key": "target_cents",
-                    "label": "反弹止盈（美分）",
-                    "type": "integer",
-                    "default": 13,
-                    "min": 1,
-                    "max": 20000,
-                    "step": 1,
-                },
-                {
-                    "key": "cost_cents",
-                    "label": "额外往返成本（美分/股）",
-                    "type": "number",
-                    "default": 0,
-                    "min": 0,
-                    "max": 1000,
-                    "step": 0.5,
-                },
-                {
-                    "key": "fill_rule",
-                    "label": "限价成交模型",
-                    "type": "enum",
-                    "default": "through",
-                    "choices": [
-                        {"value": "through", "label": "穿过 1 美分"},
-                        {"value": "touch", "label": "触价"},
-                    ],
-                },
-            ],
-            "rules": [
-                {
-                    "expr": "base_shares <= max_shares",
-                    "message": "最高总持股必须大于或等于底仓股数。",
-                }
-            ],
-        },
-    ]
+        )
+    kind = schema["type"]
+    if kind not in {"integer", "number"}:
+        raise ValueError(f"策略参数 {key} 需要指定专用编辑器。")
+    return CatalogParameter(
+        **common,
+        type=kind,
+        min=schema["minimum"],
+        max=schema["maximum"],
+        step=schema.get("multipleOf", 1 if kind == "integer" else None),
+    )
+
+
+def strategy_catalog() -> list[CatalogStrategy]:
+    catalog = []
+    for definition in strategies().values():
+        schema = definition.parameter_model.model_json_schema()
+        defaults = (
+            definition.default_params or definition.parameter_model()
+        ).model_dump(mode="json")
+        extra: dict[str, Any] = {}
+        if definition.editor:
+            extra = {
+                "editor": definition.editor,
+                "params_schema": schema,
+                "default_params": defaults,
+            }
+        if definition.summary:
+            extra["summary"] = list(definition.summary)
+        if definition.preset_name:
+            extra["preset_name"] = definition.preset_name
+        catalog.append(
+            CatalogStrategy(
+                id=definition.id,
+                name=definition.name,
+                periods=list(definition.periods),
+                description=definition.description,
+                params=[]
+                if definition.editor
+                else [
+                    _parameter(key, field, defaults[key])
+                    for key, field in schema["properties"].items()
+                ],
+                rules=[
+                    CatalogRule(**rule.catalog())
+                    for rule in definition.parameter_model.parameter_rules
+                ],
+                **extra,
+            )
+        )
+    return catalog

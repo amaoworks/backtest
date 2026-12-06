@@ -131,10 +131,15 @@ class Ledger:
         amount = price * fill.quantity
         realized = None
         if order.side == "BUY":
-            self.cost_basis = amount + fee
-            self.cash -= self.cost_basis
+            self.cost_basis += amount + fee
+            self.cash -= amount + fee
+            self.entry_price = (
+                (self.entry_price * self.position + amount)
+                / (self.position + order.quantity)
+                if self.position
+                else price
+            )
             self.position += order.quantity
-            self.entry_price = price
         else:
             proceeds = amount - fee
             realized = proceeds - self.cost_basis

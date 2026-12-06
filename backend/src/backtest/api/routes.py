@@ -58,8 +58,9 @@ from backtest.db.models import Session as SessionRow
 from backtest.db.session import session_scope
 from backtest.ids import new_id
 from backtest.results.export import read_json, trades_csv
-from backtest.strategies.catalog import strategy_catalog
-from backtest.strategies.schemas import IntradayT, Period, RunConfig
+from backtest.strategies.catalog import CatalogStrategy, strategy_catalog
+from backtest.strategies.registry import strategies as strategy_registry
+from backtest.strategies.schemas import Period, RunConfig, Strategy
 
 from .errors import ApiError
 
@@ -98,7 +99,7 @@ class JobIn(BaseModel):
     capital: Annotated[float, Field(ge=1, le=1_000_000_000)]
     fee_bps: Annotated[float, Field(ge=0, le=100)] = 1
     slippage_bps: Annotated[float, Field(ge=0, le=100)] = 2
-    strategy: dict[str, object]
+    strategy: Strategy
 
 
 class WatchlistImportIn(BaseModel):
@@ -116,7 +117,7 @@ class SavedStrategyIn(BaseModel):
     capital: Annotated[float, Field(ge=1, le=1_000_000_000)] = 25000
     fee_bps: Annotated[float, Field(ge=0, le=100)] = 1
     slippage_bps: Annotated[float, Field(ge=0, le=100)] = 2
-    strategy: dict[str, object]
+    strategy: Strategy
 
 
 class AdminFutuConfigIn(BaseModel):
@@ -398,8 +399,10 @@ def me(request: Request) -> dict[str, str | None]:
     }
 
 
-@router.get("/api/strategies", operation_id="listStrategies")
-def strategies(request: Request) -> list[dict[str, object]]:
+@router.get(
+    "/api/strategies", operation_id="listStrategies", response_model_exclude_unset=True
+)
+def strategies(request: Request) -> list[CatalogStrategy]:
     principal(request)
     return strategy_catalog()
 
@@ -418,6 +421,14 @@ def _public_saved_strategy(row: SavedStrategy) -> dict[str, object]:
         "created_at": isoformat(row.created_at),
         "updated_at": isoformat(row.updated_at),
     }
+
+
+def _validate_strategy_period(strategy: Strategy, period: str) -> None:
+    definition = strategy_registry()[strategy.id]
+    if period not in definition.periods:
+        raise ApiError(
+            422, "VALIDATION_ERROR", definition.period_error, {"field": "period"}
+        )
 
 
 def _validate_saved_strategy(body: SavedStrategyIn) -> tuple[RunConfig, str]:
@@ -444,10 +455,7 @@ def _validate_saved_strategy(body: SavedStrategyIn) -> tuple[RunConfig, str]:
             loc = error.errors()[0].get("loc") or ()
             field = ".".join(str(item) for item in loc)
         raise ApiError(422, "VALIDATION_ERROR", message, {"field": field}) from error
-    if isinstance(config.strategy, IntradayT) and body.period != "5m":
-        raise ApiError(
-            422, "VALIDATION_ERROR", "日内做 T 需要 5 分钟行情。", {"field": "period"}
-        )
+    _validate_strategy_period(config.strategy, body.period)
     return config, name
 
 
@@ -985,10 +993,7 @@ def _validate_job(
             "period": period,
             "adjustment": adjustment,
         }
-    if isinstance(config.strategy, IntradayT) and period != "5m":
-        raise ApiError(
-            422, "VALIDATION_ERROR", "日内做 T 需要 5 分钟行情。", {"field": "period"}
-        )
+    _validate_strategy_period(config.strategy, period)
     span = (body.end - body.start).days + 1
     limit = settings.max_range_5m_days if period == "5m" else settings.max_range_1d_days
     if span > limit:
@@ -1273,6 +1278,102 @@ def job_day(job_id: str, day: str, request: Request) -> dict[str, object]:
             raise ApiError(404, "NOT_FOUND", "找不到该交易日。")
         raw_days = [read_json(path)]
     return _slice_day(raw_days, day, granularity)
+
+
+@router.get("/api/jobs/{job_id}/chart", operation_id="getJobChart")
+def job_chart(job_id: str, request: Request) -> dict[str, object]:
+    user = principal(request)
+    with session_scope(_factory(request)) as session:
+        job = _owned_job(session, user.id, job_id)
+        record = _require_result(session, job)
+        directory = Path(record.dir)
+        summary = read_json(directory / "summary.json")
+        granularity = "daily" if summary.get("granularity") == "daily" else "intraday"
+        if granularity == "daily":
+            raw_days = read_json(directory / "days" / "all.json")
+        else:
+            raw_days = _load_result(record)["days"]
+    return _build_chart_payload(raw_days, granularity)
+
+
+_MAX_INTRADAY_CHART_BARS = 5000
+
+
+def _build_chart_payload(
+    days: Sequence[dict[str, Any]], granularity: str
+) -> dict[str, object]:
+    total_bars = sum(len(item["bars"]) for item in days)
+    aggregate = granularity == "intraday" and total_bars > _MAX_INTRADAY_CHART_BARS
+    bars: list[dict[str, Any]] = []
+    fills: list[dict[str, Any]] = []
+
+    if aggregate:
+        for item in days:
+            item_bars = item["bars"]
+            if not item_bars:
+                continue
+            session_date = item["date"]
+            bar_index = len(bars)
+            first = item_bars[0]
+            last = item_bars[-1]
+            volume_sum = sum(
+                float(bar["volume"])
+                for bar in item_bars
+                if bar.get("volume") is not None
+            )
+            has_volume = any(bar.get("volume") is not None for bar in item_bars)
+            aggregated_bar: dict[str, Any] = {
+                "date": session_date,
+                "time": last["time"],
+                "open": first["open"],
+                "high": max(float(bar["high"]) for bar in item_bars),
+                "low": min(float(bar["low"]) for bar in item_bars),
+                "close": last["close"],
+                "position": last["position"],
+                "pnlA": last.get("pnlA", 0.0),
+                "pnlB": last.get("pnlB", 0.0),
+            }
+            if has_volume:
+                aggregated_bar["volume"] = volume_sum
+            bars.append(aggregated_bar)
+            for event in item["events"]:
+                if event["kind"] == "fill":
+                    fills.append(
+                        {
+                            **event,
+                            "date": session_date,
+                            "barIndex": bar_index,
+                        }
+                    )
+        return {
+            "resolution": "1d_agg",
+            "granularity": "daily",
+            "totalBars": total_bars,
+            "bars": bars,
+            "fills": fills,
+        }
+
+    for item in days:
+        session_date = item["date"]
+        offset = len(bars)
+        for bar in item["bars"]:
+            bars.append({**bar, "date": session_date})
+        for event in item["events"]:
+            if event["kind"] == "fill":
+                fills.append(
+                    {
+                        **event,
+                        "date": session_date,
+                        "barIndex": offset + int(event["barIndex"]),
+                    }
+                )
+    return {
+        "resolution": "1d" if granularity == "daily" else "5m",
+        "granularity": granularity,
+        "totalBars": total_bars,
+        "bars": bars,
+        "fills": fills,
+    }
 
 
 def _slice_day(

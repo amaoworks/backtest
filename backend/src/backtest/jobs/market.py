@@ -19,7 +19,8 @@ from backtest.data.validate import prepare_market
 from backtest.db.coverage import CoverageStore
 from backtest.db.models import Job, Upload
 from backtest.jobs.quote import QuoteRequests
-from backtest.strategies.schemas import Period, RunConfig, SmaCross
+from backtest.strategies.registry import strategies
+from backtest.strategies.schemas import Period, RunConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,13 +170,10 @@ def _futu_bars(
 
 
 def _warmup_start(config: RunConfig, period: str, start: date) -> date:
-    if not isinstance(config.strategy, SmaCross):
+    warmup = strategies()[config.strategy.id].warmup_bars(config.strategy.params)
+    if not warmup:
         return start
-    count = (
-        config.strategy.params.slow + 1
-        if period == "1d"
-        else math.ceil((config.strategy.params.slow + 1) / 78) + 1
-    )
+    count = warmup if period == "1d" else math.ceil(warmup / 78) + 1
     day = start
     for _ in range(count):
         day = previous_session(day)

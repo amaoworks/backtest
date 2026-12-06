@@ -4,7 +4,7 @@ from hashlib import sha256
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from backtest.strategies.schemas import Period
+from backtest.strategies.parameters import Period
 
 ET = ZoneInfo("America/New_York")
 

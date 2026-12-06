@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 from math import floor
+from typing import TYPE_CHECKING
 
 from backtest.engine.base import (
     BarState,
@@ -9,7 +12,9 @@ from backtest.engine.base import (
     Simulation,
 )
 from backtest.engine.execution import Ledger, Order
-from backtest.strategies.schemas import IntradayParameters
+
+if TYPE_CHECKING:
+    from backtest.strategies.intraday_t import IntradayParameters
 
 
 def round_cents(price: float) -> float:

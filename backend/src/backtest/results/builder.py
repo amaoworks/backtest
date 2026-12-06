@@ -15,7 +15,8 @@ from backtest.engine.base import (
     Side,
 )
 from backtest.results.metrics import Summary, calculate_metrics
-from backtest.strategies.schemas import STRATEGY_NAMES, IntradayT, Period, RunConfig
+from backtest.strategies.registry import strategies
+from backtest.strategies.schemas import STRATEGY_NAMES, Period, RunConfig
 
 
 class ResultBar(TypedDict):
@@ -166,8 +167,8 @@ def build_result(
     market = tuple(state.bar for day in raw.days for state in day.bars)
     warmup = tuple(bar for bar in snapshot.bars if bar.trading_date < config.start)
     market_hash = snapshot.content_hash(market)
-    intraday = isinstance(config.strategy, IntradayT)
-    benchmark = raw.benchmark.position if intraday else "hold"
+    same_base = strategies()[config.strategy.id].benchmark_shares is not None
+    benchmark = raw.benchmark.position if same_base else "hold"
     result_config: dict[str, object] = config.model_dump(mode="json", exclude_none=True)
     result_config["data"] = data_config(snapshot)
     source = {"futu": "富途", "upload": "上传行情", "prototype": "合成样本"}[
@@ -178,7 +179,7 @@ def build_result(
     return {
         "schemaVersion": 1,
         "source": f"{source} · {snapshot.symbol} · {period} · {adjustment[snapshot.adjustment]}",
-        "labelA": "A · 持有相同底仓" if intraday else "A · 买入持有",
+        "labelA": "A · 持有相同底仓" if same_base else "A · 买入持有",
         "labelB": f"B · {STRATEGY_NAMES[config.strategy.id]}",
         "timeZone": ET.key,
         "granularity": "daily" if snapshot.period == "1d" else "intraday",

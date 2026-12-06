@@ -1,11 +1,16 @@
+from __future__ import annotations
+
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 from itertools import groupby
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from backtest.data.snapshot import Bar, Snapshot
-from backtest.strategies.schemas import IntradayT, RunConfig, SmaCross
+from backtest.strategies.registry import strategies
+
+if TYPE_CHECKING:
+    from backtest.strategies.schemas import RunConfig
 
 type Side = Literal["BUY", "SELL"]
 type EventKind = Literal["submit", "fill", "cancel"]
@@ -20,6 +25,9 @@ type ReasonCode = Literal[
     "STOP_HIT",
     "STOP_FIRST",
     "TAKE_PROFIT_HIT",
+    "TRAILING_STOP_GAP",
+    "TRAILING_STOP_HIT",
+    "MAX_HOLDING_BARS",
     "BASE_POSITION",
     "T_BUY_SUBMIT",
     "T_BUY_FILL",
@@ -110,8 +118,9 @@ def prepare_window(snapshot: Snapshot, config: RunConfig) -> RunWindow:
         raise BacktestError(
             "VALIDATION_ERROR", f"{snapshot.period} 回测区间最多 {limit} 个自然日。"
         )
-    if isinstance(config.strategy, IntradayT) and snapshot.period != "5m":
-        raise BacktestError("VALIDATION_ERROR", "日内做 T 需要 5 分钟行情。")
+    definition = strategies()[config.strategy.id]
+    if snapshot.period not in definition.periods:
+        raise BacktestError("VALIDATION_ERROR", definition.period_error)
     if any(
         earlier.ts_close >= later.ts_close or earlier.trading_date > later.trading_date
         for earlier, later in zip(snapshot.bars, snapshot.bars[1:])
@@ -128,15 +137,8 @@ def prepare_window(snapshot: Snapshot, config: RunConfig) -> RunWindow:
     )
     if not sessions:
         raise BacktestError("DATA_INSUFFICIENT", "所选日期没有行情。")
-    if isinstance(config.strategy, IntradayT) and not any(
-        len(day) >= 3 for day in sessions
-    ):
-        raise BacktestError("VALIDATION_ERROR", "日内做 T 至少需要一天有三根 K 线。")
-
+    definition.validate_sessions(sessions)
     warmup = tuple(bar for bar in snapshot.bars if bar.trading_date < config.start)
-    warnings: tuple[str, ...] = ()
-    if isinstance(config.strategy, SmaCross):
-        missing = config.strategy.params.slow + 1 - len(warmup)
-        if missing > 0:
-            warnings = (f"预热不足 {missing} 根",)
+    missing = definition.warmup_bars(config.strategy.params) - len(warmup)
+    warnings = (f"预热不足 {missing} 根",) if missing > 0 else ()
     return RunWindow(warmup, sessions, warnings)

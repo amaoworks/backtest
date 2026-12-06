@@ -1,3 +1,5 @@
+import type { StrategyId, StrategyParams } from "../../lib/form";
+
 export interface FillLocation {
   day: number;
   index: number;
@@ -70,6 +72,18 @@ export interface DayPayload {
   events: TradeEvent[];
 }
 
+export interface ChartFill extends TradeEvent {
+  date: string;
+}
+
+export interface ChartPayload {
+  resolution: "1d" | "5m" | "1d_agg";
+  granularity: "daily" | "intraday";
+  totalBars: number;
+  bars: Bar[];
+  fills: ChartFill[];
+}
+
 export interface JobView {
   id: string;
   status: "queued" | "running" | "succeeded" | "failed" | "canceled" | string;
@@ -120,23 +134,6 @@ export interface SummaryDocument {
   };
 }
 
-export interface StrategySchema {
-  id: string;
-  name: string;
-  periods: string[];
-  description: string;
-  params: {
-    key: string;
-    label: string;
-    type: string;
-    default: number | string;
-    min?: number;
-    max?: number;
-    step?: number;
-    choices?: { value: string; label: string }[];
-  }[];
-}
-
 export interface UploadItem {
   id: string;
   filename: string | null;
@@ -185,8 +182,8 @@ export interface SavedStrategyItem {
   id: string;
   name: string;
   description: string | null;
-  strategy_id: "buy_hold" | "sma_cross" | "intraday_t";
-  params: Record<string, number | string>;
+  strategy_id: StrategyId;
+  params: StrategyParams;
   period: "1d" | "5m";
   capital: number;
   fee_bps: number;

@@ -22,12 +22,21 @@ async function submitAndFinish(page: Page) {
   await expect(page.getByRole("status").first()).toContainText("完成");
 }
 
-test("setup, review, playback, overlay, and export", async ({ page }) => {
+test("setup, k-line main chart, review, playback, overlay, and export", async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(String(error)));
   await page.goto("/");
   await page.getByRole("link", { name: "使用 YPASS 登录" }).click();
   await expect(page.getByRole("button", { name: "运行回测" })).toBeVisible();
+
+  await page.screenshot({
+    path: "test-results/01-launchpad.png",
+    fullPage: true,
+  });
+
+  // Upload CSV in Market tab
   await page.getByLabel("数据源").selectOption("upload");
   const uploading = page.waitForResponse(
     (response) =>
@@ -40,23 +49,50 @@ test("setup, review, playback, overlay, and export", async ({ page }) => {
   const { id: uploadId } = (await upload.json()) as { id: string };
   await expect(page.getByLabel("已上传文件")).toHaveValue(uploadId);
   await expect(page.getByRole("status").first()).toContainText("已上传行情");
-  await page.getByLabel("策略").selectOption("sma_cross");
-  await expect(page.getByLabel("止损（%，0 关闭）")).toBeVisible();
-  await expect(page.getByLabel("单次投入（可用现金 %）")).toBeVisible();
-  await page.getByLabel("周期").selectOption("1d");
-  await page.getByLabel("策略").selectOption("intraday_t");
-  await expect(page.getByLabel("限价成交模型")).toBeVisible();
-  await expect(page.getByLabel("周期")).toHaveValue("5m");
-  await expect(page.getByLabel("周期")).toBeDisabled();
-  await page.getByLabel("策略").selectOption("buy_hold");
-  await page.getByText("费用与滑点").click();
-  await expect(page.getByLabel("费率")).toBeVisible();
-  await expect(page.getByLabel("滑点")).toBeVisible();
   await page.getByLabel("开始").fill("2024-01-02");
   await page.getByLabel("结束").fill("2024-01-05");
+
+  // Switch to Strategy tab in right inspector
+  await page.getByRole("tab", { name: "策略" }).click();
+  await page.getByLabel("策略", { exact: true }).selectOption("sma_cross");
+  await expect(page.getByLabel("止损（%，0 关闭）")).toBeVisible();
+  await expect(page.getByLabel("单次投入（可用现金 %）")).toBeVisible();
+
+  // Switch back to Market tab to test period lock for intraday_t
+  await page.getByRole("tab", { name: "行情" }).click();
+  await page.getByLabel("周期").selectOption("1d");
+  await page.getByRole("tab", { name: "策略" }).click();
+  await page.getByLabel("策略", { exact: true }).selectOption("intraday_t");
+  await expect(page.getByLabel("限价成交模型")).toBeVisible();
+  await page.getByRole("tab", { name: "行情" }).click();
+  await expect(page.getByLabel("周期")).toHaveValue("5m");
+  await expect(page.getByLabel("周期")).toBeDisabled();
+
+  await page.getByRole("tab", { name: "策略" }).click();
+  await page.getByLabel("策略", { exact: true }).selectOption("buy_hold");
+
+  // Capital tab shows fee & slippage directly
+  await page.getByRole("tab", { name: "资金" }).click();
+  await expect(page.getByLabel("费率")).toBeVisible();
+  await expect(page.getByLabel("滑点")).toBeVisible();
+
   await submitAndFinish(page);
   await expect(page.getByTestId("net-pnl")).not.toHaveText("—");
   await expect(page.getByTestId("metrics-meta")).toContainText("总费用");
+
+  // Main chart defaults to K-line + buy/sell markers
+  const kline = page.getByTestId("kline-chart");
+  await expect(kline).toBeVisible();
+  await expect(kline).toHaveAttribute("data-bars", /[1-9]\d*/);
+  await expect(kline).toHaveAttribute("data-fills", /[1-9]\d*/);
+
+  await page.screenshot({
+    path: "test-results/02-kline-workbench.png",
+    fullPage: true,
+  });
+
+  // Switch to 逐日复盘与回放 tab in Strategy Tester
+  await page.getByRole("tab", { name: "逐日复盘与回放" }).click();
   await page.getByLabel("交易日").selectOption("2024-01-02");
   const fill = page.locator("tbody tr", { hasText: "fill" }).first();
   await fill.click();
@@ -71,6 +107,7 @@ test("setup, review, playback, overlay, and export", async ({ page }) => {
   await expect(page.getByTestId("fill-detail")).toContainText("成交");
   await expect(page.getByTestId("fill-detail")).toContainText("高低区间");
 
+  // Deep link preserves run, day, and event across auth redirect
   await expect(page).toHaveURL(
     (url) =>
       url.searchParams.has("run") &&
@@ -92,9 +129,8 @@ test("setup, review, playback, overlay, and export", async ({ page }) => {
     "data-selected-order",
     deepLink.searchParams.get("event") ?? "",
   );
-  await page.getByRole("button", { name: "以此为模板" }).first().click();
-  await expect(page.getByRole("status").first()).toContainText("模板");
 
+  // Playback scrubber updates visible bars
   const before = Number(
     await page.getByTestId("review-chart").getAttribute("data-visible-bars"),
   );
@@ -104,10 +140,18 @@ test("setup, review, playback, overlay, and export", async ({ page }) => {
   );
   expect(after).toBeLessThan(before);
   expect(after).toBe(1);
+
+  // Use template from History tab & overlay comparison
+  await page.getByRole("tab", { name: /^历史与叠加/ }).click();
+  await page.getByRole("button", { name: "以此为模板" }).first().click();
+  await expect(page.getByRole("status").first()).toContainText("模板");
+
   await submitAndFinish(page);
+  await page.getByRole("tab", { name: /^历史与叠加/ }).click();
   const enabled = page.locator("button:enabled", { hasText: /^叠加$/ });
   await expect(enabled).toHaveCount(1, { timeout: 15_000 });
   await enabled.click();
+  // Clicking 叠加 automatically switches chart to 累计盈亏 overlay
   await expect(page.getByTestId("overview-chart")).toHaveAttribute(
     "data-overlay",
     "true",
@@ -115,7 +159,8 @@ test("setup, review, playback, overlay, and export", async ({ page }) => {
   await expect(page.getByTestId("compare-summary")).toContainText(
     "策略期末净盈亏相差",
   );
-  // Overlay remains active across 相对基准 and 回撤 views when benchmark matches
+
+  // Overlay remains active across 相对基准 and 回撤 views
   await page.getByRole("button", { name: "相对基准" }).click();
   await expect(page.getByTestId("overview-chart")).toHaveAttribute(
     "data-overlay",
@@ -127,8 +172,11 @@ test("setup, review, playback, overlay, and export", async ({ page }) => {
     "true",
   );
   await page.getByRole("button", { name: "累计盈亏" }).click();
+
+  await page.getByRole("tab", { name: "资金" }).click();
   await page.getByLabel("初始资金").fill("10000");
   await submitAndFinish(page);
+  await page.getByRole("tab", { name: /^历史与叠加/ }).click();
   await expect(enabled).toHaveCount(0, { timeout: 15_000 });
   const incompatible = page.locator("button", { hasText: /^叠加$/ }).nth(1);
   await expect(incompatible).toBeDisabled();
@@ -136,7 +184,8 @@ test("setup, review, playback, overlay, and export", async ({ page }) => {
     "title",
     "行情版本、区间或初始资金不一致，不能叠加。",
   );
-  // Export JSON triggers an actual download AND verifies summary match
+
+  // Export JSON triggers download and verifies summary consistency
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "导出结果 JSON" }).click();
   const download = await downloadPromise;
@@ -181,8 +230,9 @@ test("symbol search, batch import, and saved strategies persist across reloads",
     .click();
   await expect(symbolInput).toHaveValue("US.QQQ");
 
-  // Configure and save a strategy preset
-  await page.getByLabel("策略").selectOption("sma_cross");
+  // Configure and save a strategy preset in Strategy tab
+  await page.getByRole("tab", { name: "策略" }).click();
+  await page.getByLabel("策略", { exact: true }).selectOption("sma_cross");
   await page.getByLabel("短均线").fill("8");
   await page.getByLabel("长均线").fill("21");
   await page.getByLabel("止损（%，0 关闭）").fill("5");
@@ -196,19 +246,17 @@ test("symbol search, batch import, and saved strategies persist across reloads",
 
   // Reload and apply saved strategy
   await page.reload();
+  await page.getByRole("tab", { name: "策略" }).click();
   await expect(page.getByLabel("已保存方案列表")).toContainText(
     "纳指双均线 8/21",
   );
   await page.getByRole("button", { name: /^纳指双均线 8\/21/ }).click();
-  await expect(page.getByLabel("策略")).toHaveValue("sma_cross");
+  await expect(page.getByLabel("策略", { exact: true })).toHaveValue(
+    "sma_cross",
+  );
   await expect(page.getByLabel("短均线")).toHaveValue("8");
   await expect(page.getByLabel("长均线")).toHaveValue("21");
   await expect(page.getByLabel("止损（%，0 关闭）")).toHaveValue("5");
-
-  await page.screenshot({
-    path: "test-results/workbench-features.png",
-    fullPage: true,
-  });
 
   // Delete saved strategy
   await page.getByRole("button", { name: "删除方案 纳指双均线 8/21" }).click();
@@ -228,4 +276,140 @@ test("symbol search, batch import, and saved strategies persist across reloads",
   await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("strategy studio, new strategies, and rule builder run & reload as presets", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "使用 YPASS 登录" }).click();
+
+  await page.getByLabel("数据源").selectOption("upload");
+  const uploading = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/uploads",
+  );
+  await page.getByLabel("上传 CSV").setInputFiles("public/sample-daily.csv");
+  expect((await uploading).ok()).toBe(true);
+  await expect(page.getByRole("status").first()).toContainText("已上传行情");
+  await page.getByLabel("开始").fill("2024-01-02");
+  await page.getByLabel("结束").fill("2024-01-05");
+
+  // Open full-width Strategy Studio
+  await page.getByRole("button", { name: /^策略工坊/ }).click();
+  const catalog = page.getByRole("listbox", { name: "内置策略目录" });
+  for (const [name, label] of [
+    [/RSI 超卖超买/, "RSI 周期"],
+    [/布林带回归/, "布林带周期"],
+    [/唐奇安通道突破/, "通道周期"],
+    [/固定金额定投/, "投入间隔（K 线）"],
+  ] as const) {
+    await catalog.getByRole("option", { name }).click();
+    await expect(page.getByLabel(label, { exact: true })).toBeVisible();
+  }
+
+  // Select Rule Builder in Strategy Studio
+  await catalog.getByRole("option", { name: /规则构建器/ }).click();
+  const builder = page.getByRole("group", { name: "规则构建器", exact: true });
+  for (const template of [
+    "MACD 金叉",
+    "布林带突破",
+    "RSI 超卖反弹",
+    "双均线",
+  ]) {
+    await builder.getByRole("button", { name: template, exact: true }).click();
+    await expect(builder.locator(".field-error")).toHaveCount(0);
+  }
+
+  await page.screenshot({
+    path: "test-results/03-strategy-studio-rules.png",
+    fullPage: true,
+  });
+
+  await builder.getByRole("button", { name: "添加指标", exact: true }).click();
+  await builder.getByLabel("指标 3 名称").fill("fast");
+  await expect(builder.getByText("指标：指标名称不能重复。")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "运行回测并查看图表" }),
+  ).toBeDisabled();
+  await builder.getByLabel("指标 3 名称").fill("close_px");
+  await builder
+    .getByRole("button", { name: "删除指标 2", exact: true })
+    .click();
+  await expect(builder.getByText("找不到指标 slow。")).toBeVisible();
+  await builder
+    .getByRole("button", { name: "删除指标 1", exact: true })
+    .click();
+
+  await builder
+    .getByLabel("买入条件第 1 项左侧", { exact: true })
+    .selectOption("ref:close_px");
+  await builder.getByLabel("买入条件第 1 项运算符").selectOption(">");
+  await builder
+    .getByLabel("买入条件第 1 项右侧", { exact: true })
+    .selectOption("number");
+  await builder.getByLabel("买入条件第 1 项右侧数值").fill("100");
+  await builder
+    .getByRole("button", { name: "买入条件添加条件组", exact: true })
+    .click();
+  await builder.getByLabel("买入条件第 2 项子组组合方式").selectOption("or");
+  await builder
+    .getByLabel("卖出条件第 1 项左侧", { exact: true })
+    .selectOption("ref:close_px");
+  await builder.getByLabel("卖出条件第 1 项运算符").selectOption(">=");
+  await builder
+    .getByLabel("卖出条件第 1 项右侧", { exact: true })
+    .selectOption("number");
+  await builder.getByLabel("卖出条件第 1 项右侧数值").fill("102");
+  await builder.getByLabel("仓位方式").selectOption("shares");
+  await builder.getByLabel("固定买入股数").fill("3");
+  await builder.getByLabel("追踪止损（%）").fill("5");
+  await expect(builder.locator(".field-error")).toHaveCount(0);
+
+  // Save preset in Strategy Studio
+  await page.getByRole("button", { name: "保存当前策略" }).click();
+  await page.getByLabel("策略方案名称").fill("收盘阈值规则");
+  await page.getByRole("button", { name: "另存为新策略" }).click();
+  const saved = page.getByRole("button", { name: /^收盘阈值规则/ });
+  await expect(saved).toBeVisible();
+
+  // Run directly from Strategy Studio -> transitions to Chart Workbench with K-line & trades
+  const created = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/jobs" &&
+      response.status() === 202,
+  );
+  await page.getByRole("button", { name: "运行回测并查看图表" }).click();
+  const body = (await (await created).json()) as { id: string };
+  await expect
+    .poll(
+      async () => {
+        const job = await page.request.get(`/api/jobs/${body.id}`);
+        return ((await job.json()) as { status: string }).status;
+      },
+      { timeout: 30_000 },
+    )
+    .toBe("succeeded");
+
+  await expect(page.getByTestId("metrics-meta")).toContainText("总费用");
+  await expect(page.getByTestId("kline-chart")).toBeVisible();
+  await expect(page.getByLabel("全部成交明细")).toContainText("2024-01-03");
+
+  // Reload and re-apply saved preset from Strategy Studio
+  await page.reload();
+  await page.getByRole("button", { name: /^策略工坊/ }).click();
+  await saved.click();
+  await expect(builder.getByLabel("指标 1 名称")).toHaveValue("close_px");
+  await expect(builder.getByLabel("买入条件第 2 项子组组合方式")).toHaveValue(
+    "or",
+  );
+  await expect(builder.getByLabel("买入条件第 1 项右侧数值")).toHaveValue(
+    "100",
+  );
+  await expect(builder.getByLabel("固定买入股数")).toHaveValue("3");
+  await expect(builder.getByLabel("追踪止损（%）")).toHaveValue("5");
+  await page.getByRole("button", { name: "删除方案 收盘阈值规则" }).click();
+  await expect(saved).toHaveCount(0);
 });

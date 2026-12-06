@@ -2,13 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { playbackFrame } from "../../lib/playback";
 import { money, price2, shares, signedMoney, tone } from "../../lib/time";
 import { ReviewChart } from "./charts";
-import type {
-  Bar,
-  DayPayload,
-  OverviewDay,
-  SummaryDocument,
-  TradeEvent,
-} from "./types";
+import type { Bar, DayPayload, OverviewDay, TradeEvent } from "./types";
 
 function eventKindLabel(kind: TradeEvent["kind"]): string {
   if (kind === "fill") return "成交 (fill)";
@@ -77,18 +71,30 @@ export function ReviewPanel({
   jobId,
   dayData,
   dayOverview,
-  summaryDoc,
+  overviewDays,
+  activeDay,
+  activeDayIndex,
   selected,
+  canJumpWorst,
+  canJumpLastFill,
+  onSelectDay,
+  onJumpWorstDay,
+  onJumpLastFill,
   onSelectOrder,
-  onStatusMessage,
 }: {
   jobId: string | null;
   dayData: DayPayload | undefined;
   dayOverview: OverviewDay | undefined;
-  summaryDoc: SummaryDocument | undefined;
+  overviewDays: OverviewDay[];
+  activeDay: string | null;
+  activeDayIndex: number;
   selected: number | null;
+  canJumpWorst: boolean;
+  canJumpLastFill: boolean;
+  onSelectDay: (date: string) => void;
+  onJumpWorstDay: () => void;
+  onJumpLastFill: () => void;
   onSelectOrder: (orderId: number | null) => void;
-  onStatusMessage: (text: string) => void;
 }) {
   const scopeKey = `${jobId ?? ""}|${dayData?.date ?? ""}`;
   const [playback, setPlayback] = useState<{
@@ -151,181 +157,224 @@ export function ReviewPanel({
       ? dayData.bars[cursor ?? barsCount - 1]
       : undefined;
 
-  async function handleExportJson() {
-    if (!jobId) return;
-    try {
-      const response = await fetch(`/api/jobs/${jobId}/export/result.json`);
-      if (!response.ok) {
-        onStatusMessage("导出结果 JSON 失败");
-        return;
-      }
-      const rawText = await response.text();
-      const exported = JSON.parse(rawText) as SummaryDocument;
-      const blob = new Blob([rawText], {
-        type: "application/json;charset=utf-8",
-      });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `backtest-${jobId}-result.json`;
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-
-      const same =
-        JSON.stringify(exported.summary) ===
-        JSON.stringify(summaryDoc?.summary);
-      onStatusMessage(
-        same ? "页面指标与导出结果一致" : "页面指标与导出结果不一致",
-      );
-    } catch {
-      onStatusMessage("导出结果 JSON 失败");
-    }
-  }
-
   return (
-    <section className="panel" aria-labelledby="review-title">
-      <div className="panel-head">
-        <div>
-          <h2 id="review-title">交易复盘</h2>
-          <p className="subline">
-            {dayData
-              ? `${dayData.date}（${dayData.granularity === "intraday" ? "5 分钟 · 当日全部 K 线" : "日线 · 前后各 15 根窗口"} · 美东时间 ET）`
-              : "选择交易日后查看 K 线与订单事件。"}
-          </p>
+    <div className="review-pane" aria-label="逐日交易复盘">
+      <div className="pane-bar review-bar">
+        <div className="toolbar">
+          <button
+            type="button"
+            className="btn-small"
+            aria-label="前一日"
+            title="上一交易日"
+            disabled={activeDayIndex <= 0}
+            onClick={() => {
+              if (activeDayIndex > 0) {
+                onSelectDay(overviewDays[activeDayIndex - 1].date);
+              }
+            }}
+          >
+            ◀
+          </button>
+          <label className="inline-label">
+            交易日
+            <select
+              aria-label="交易日"
+              value={activeDay ?? ""}
+              onChange={(event) => onSelectDay(event.target.value)}
+            >
+              {overviewDays.map((item) => (
+                <option key={item.date} value={item.date}>
+                  {item.date}
+                  {item.fills > 0 ? ` (${item.fills}笔)` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="btn-small"
+            aria-label="后一日"
+            title="下一交易日"
+            disabled={
+              activeDayIndex < 0 || activeDayIndex >= overviewDays.length - 1
+            }
+            onClick={() => {
+              if (
+                activeDayIndex >= 0 &&
+                activeDayIndex < overviewDays.length - 1
+              ) {
+                onSelectDay(overviewDays[activeDayIndex + 1].date);
+              }
+            }}
+          >
+            ▶
+          </button>
+          <button
+            type="button"
+            className="btn-small"
+            disabled={!canJumpWorst}
+            onClick={onJumpWorstDay}
+          >
+            查看策略最亏日
+          </button>
+          <button
+            type="button"
+            className="btn-small"
+            disabled={!canJumpLastFill}
+            onClick={onJumpLastFill}
+          >
+            最近一次成交
+          </button>
         </div>
+
         {dayOverview ? (
           <div className="day-meta">
             <span>
-              当日净盈亏{" "}
+              当日盈亏{" "}
               <b className={`num ${tone(dayOverview.dailyPnl)}`}>
                 {signedMoney(dayOverview.dailyPnl)}
               </b>
             </span>
             {dayOverview.dailyDelta !== undefined ? (
               <span>
-                当日相对基准变化{" "}
+                相对基准{" "}
                 <b className={`num ${tone(dayOverview.dailyDelta)}`}>
                   {signedMoney(dayOverview.dailyDelta)}
                 </b>
               </span>
             ) : null}
             <span>
-              成交次数 <b className="num">{dayOverview.fills}</b>
+              成交 <b className="num">{dayOverview.fills}</b>
             </span>
           </div>
         ) : null}
       </div>
 
-      <div className="legend">
-        <span>
-          <i className="line" /> 策略持股（副图阶梯线）
-        </span>
-        <span className="up">▲ 买入成交</span>
-        <span className="down">▼ 卖出成交</span>
-        <span className="gold">◆ 当前选中订单</span>
-      </div>
+      <div className="review-chart-block">
+        <div className="review-subbar">
+          <span className="subline">
+            {dayData
+              ? `${dayData.date}（${dayData.granularity === "intraday" ? "5 分钟 · 当日全部 K 线" : "日线 · 前后各 15 根窗口"} · 美东时间 ET）`
+              : "选择交易日后查看 K 线与订单事件。"}
+          </span>
+          <div className="legend">
+            <span>
+              <i className="line blue" /> 持仓阶梯
+            </span>
+            <span className="up">▲ 买入</span>
+            <span className="down">▼ 卖出</span>
+            <span className="gold">◆ 选中订单</span>
+          </div>
+        </div>
 
-      {dayData ? (
-        <ReviewChart
-          date={dayData.date}
-          bars={frame.bars}
-          events={frame.events}
-          selected={selected}
-          onClickChart={() => {
-            if (cursor !== null) {
-              updatePlayback(() => ({ cursor: null, playing: false }));
-            }
-          }}
-        />
-      ) : (
-        <p className="muted">选择交易日后查看 K 线。</p>
-      )}
-
-      {barsCount >= 2 ? (
-        <div className="replay">
-          <button
-            type="button"
-            onClick={() => {
-              updatePlayback((prev) => {
-                const startOver =
-                  !prev.playing &&
-                  (prev.cursor === null || prev.cursor >= barsCount - 1);
-                return {
-                  cursor: startOver ? 0 : prev.cursor,
-                  playing: !prev.playing,
-                };
-              });
-            }}
-          >
-            {playing ? "暂停" : "播放"}
-          </button>
-          <select
-            aria-label="播放速度"
-            value={speed}
-            onChange={(event) =>
-              setSpeed(Number(event.target.value) as 1 | 2 | 4)
-            }
-          >
-            <option value={1}>1×</option>
-            <option value={2}>2×</option>
-            <option value={4}>4×</option>
-          </select>
-          <input
-            aria-label="回放"
-            type="range"
-            min={0}
-            max={Math.max(barsCount - 1, 0)}
-            value={cursor ?? barsCount - 1}
-            onChange={(event) => {
-              const nextCursor = Number(event.target.value);
-              updatePlayback(() => ({ cursor: nextCursor, playing: false }));
+        {dayData ? (
+          <ReviewChart
+            date={dayData.date}
+            bars={frame.bars}
+            events={frame.events}
+            selected={selected}
+            onClickChart={() => {
+              if (cursor !== null) {
+                updatePlayback(() => ({ cursor: null, playing: false }));
+              }
             }}
           />
-          <output className="num replay-clock">
-            {cursorBar
-              ? `${cursorBar.date ?? dayData?.date ?? ""} ${cursorBar.time} ET`
-              : ""}
-          </output>
-          {cursor !== null ? (
+        ) : (
+          <div className="empty-inline">
+            <p className="muted">选择交易日后查看 K 线。</p>
+          </div>
+        )}
+
+        {barsCount >= 2 ? (
+          <div className="replay">
             <button
               type="button"
               className="btn-small"
               onClick={() => {
-                updatePlayback(() => ({ cursor: null, playing: false }));
+                updatePlayback((prev) => {
+                  const startOver =
+                    !prev.playing &&
+                    (prev.cursor === null || prev.cursor >= barsCount - 1);
+                  return {
+                    cursor: startOver ? 0 : prev.cursor,
+                    playing: !prev.playing,
+                  };
+                });
               }}
             >
-              退出回放
+              {playing ? "暂停" : "播放"}
             </button>
-          ) : null}
-        </div>
-      ) : null}
+            <select
+              aria-label="播放速度"
+              value={speed}
+              onChange={(event) =>
+                setSpeed(Number(event.target.value) as 1 | 2 | 4)
+              }
+            >
+              <option value={1}>1×</option>
+              <option value={2}>2×</option>
+              <option value={4}>4×</option>
+            </select>
+            <input
+              aria-label="回放"
+              type="range"
+              min={0}
+              max={Math.max(barsCount - 1, 0)}
+              value={cursor ?? barsCount - 1}
+              onChange={(event) => {
+                const nextCursor = Number(event.target.value);
+                updatePlayback(() => ({ cursor: nextCursor, playing: false }));
+              }}
+            />
+            <output className="num replay-clock">
+              {cursorBar
+                ? `${cursorBar.date ?? dayData?.date ?? ""} ${cursorBar.time} ET`
+                : ""}
+            </output>
+            {cursor !== null ? (
+              <button
+                type="button"
+                className="btn-small"
+                onClick={() => {
+                  updatePlayback(() => ({ cursor: null, playing: false }));
+                }}
+              >
+                退出回放
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
-      <div className="toolbar filters" role="group" aria-label="订单事件筛选">
-        <button
-          type="button"
-          aria-pressed={filter === "all"}
-          onClick={() => setFilter("all")}
-        >
-          全部 ({dayData?.events.length ?? 0})
-        </button>
-        <button
-          type="button"
-          aria-pressed={filter === "fill"}
-          onClick={() => setFilter("fill")}
-        >
-          成交 (
-          {(dayData?.events ?? []).filter((e) => e.kind === "fill").length})
-        </button>
-        <button
-          type="button"
-          aria-pressed={filter === "cancel"}
-          onClick={() => setFilter("cancel")}
-        >
-          撤单 (
-          {(dayData?.events ?? []).filter((e) => e.kind === "cancel").length})
-        </button>
+      <div className="pane-bar">
+        <div className="seg-group" role="group" aria-label="订单事件筛选">
+          <button
+            type="button"
+            className="seg-btn"
+            aria-pressed={filter === "all"}
+            onClick={() => setFilter("all")}
+          >
+            全部 ({dayData?.events.length ?? 0})
+          </button>
+          <button
+            type="button"
+            className="seg-btn"
+            aria-pressed={filter === "fill"}
+            onClick={() => setFilter("fill")}
+          >
+            成交 (
+            {(dayData?.events ?? []).filter((e) => e.kind === "fill").length})
+          </button>
+          <button
+            type="button"
+            className="seg-btn"
+            aria-pressed={filter === "cancel"}
+            onClick={() => setFilter("cancel")}
+          >
+            撤单 (
+            {(dayData?.events ?? []).filter((e) => e.kind === "cancel").length})
+          </button>
+        </div>
       </div>
 
       <div className="event-grid">
@@ -383,27 +432,6 @@ export function ReviewPanel({
           selected={selected}
         />
       </div>
-
-      <div className="toolbar export-bar">
-        <button
-          type="button"
-          disabled={!jobId || !summaryDoc}
-          onClick={() => void handleExportJson()}
-        >
-          导出结果 JSON
-        </button>
-        {jobId && summaryDoc ? (
-          <a
-            className="btn-link"
-            href={`/api/jobs/${jobId}/export/trades.csv`}
-            download={`backtest-${jobId}-trades.csv`}
-          >
-            导出成交 CSV
-          </a>
-        ) : (
-          <span className="btn-link disabled">导出成交 CSV</span>
-        )}
-      </div>
-    </section>
+    </div>
   );
 }

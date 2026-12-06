@@ -1,4 +1,6 @@
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import Protocol
 
 from backtest.data.snapshot import Bar
 from backtest.engine.base import (
@@ -12,55 +14,63 @@ from backtest.engine.base import (
     Simulation,
 )
 from backtest.engine.execution import Ledger, Order
-from backtest.strategies.schemas import SmaParameters
+
+type OnBar = Callable[[Bar, int, int, list[Event]], None]
+type Signal = Callable[[int, bool], Side | None]
 
 
-def average_series(closes: tuple[float, ...], period: int) -> list[float | None]:
-    values: list[float | None] = []
-    total = 0.0
-    for index, close in enumerate(closes):
-        total += close
-        if index >= period:
-            total -= closes[index - period]
-        values.append(total / period if index + 1 >= period else None)
-    return values
+class RiskSettings(Protocol):
+    @property
+    def stop_loss_pct(self) -> float: ...
+
+    @property
+    def take_profit_pct(self) -> float: ...
 
 
-def crosses(
-    fast: list[float | None], slow: list[float | None], index: int
-) -> Side | None:
-    if index == 0:
-        return None
-    previous_fast, previous_slow = fast[index - 1], slow[index - 1]
-    current_fast, current_slow = fast[index], slow[index]
-    if (
-        previous_fast is None
-        or previous_slow is None
-        or current_fast is None
-        or current_slow is None
-    ):
-        return None
-    if previous_fast <= previous_slow and current_fast > current_slow:
-        return "BUY"
-    if previous_fast >= previous_slow and current_fast < current_slow:
-        return "SELL"
-    return None
+@dataclass(frozen=True)
+class Sizing:
+    cash_pct: float = 100
+    cash_amount: float | None = None
+    shares: int | None = None
+
+    def quantity(self, ledger: Ledger, price: float) -> int:
+        budget = ledger.cash * self.cash_pct / 100
+        if self.cash_amount is not None:
+            budget = min(ledger.cash, self.cash_amount)
+        affordable = ledger.execution.affordable(budget, price)
+        if self.shares is not None:
+            return self.shares if affordable >= self.shares else 0
+        return affordable
+
+
+def all_bars(window: RunWindow) -> tuple[Bar, ...]:
+    return window.warmup + tuple(bar for day in window.sessions for bar in day)
 
 
 def risk_exit(
-    bar: Bar, entry: float, params: SmaParameters
+    bar: Bar,
+    entry: float,
+    params: RiskSettings,
+    trailing_stop: float | None,
 ) -> tuple[float, ReasonCode, str] | None:
     stop = entry * (1 - params.stop_loss_pct / 100) if params.stop_loss_pct else None
+    trailing = trailing_stop is not None and (stop is None or trailing_stop > stop)
+    if trailing:
+        stop = trailing_stop
     target = (
         entry * (1 + params.take_profit_pct / 100) if params.take_profit_pct else None
     )
     if stop is not None and bar.open <= stop:
+        if trailing:
+            return bar.open, "TRAILING_STOP_GAP", "开盘已低于追踪止损价，按开盘价出场。"
         return bar.open, "STOP_GAP", "开盘已低于止损价，按开盘价出场。"
     if target is not None and bar.open >= target:
         return bar.open, "TAKE_PROFIT_GAP", "开盘已达到止盈价，按开盘价出场。"
     if stop is not None and bar.low <= stop:
         if target is not None and bar.high >= target:
             return stop, "STOP_FIRST", "本根同时触及止损与止盈，按止损优先。"
+        if trailing:
+            return stop, "TRAILING_STOP_HIT", "本根最低价触及追踪止损。"
         return stop, "STOP_HIT", "本根最低价触及止损。"
     if target is not None and bar.high >= target:
         return target, "TAKE_PROFIT_HIT", "本根最高价触及止盈。"
@@ -68,18 +78,19 @@ def risk_exit(
 
 
 def execute_pending(
-    ledger: Ledger, order: Order, bar_index: int, opening: float, allocation: float
+    ledger: Ledger, order: Order, bar_index: int, opening: float, sizing: Sizing
 ) -> Event:
     price = ledger.execution.market(order.side, opening)
     if order.side == "BUY":
-        quantity = ledger.execution.affordable(ledger.cash * allocation / 100, price)
+        quantity = sizing.quantity(ledger, price)
         if not quantity:
+            reason = (
+                "开盘可用现金不足以买入设定股数。"
+                if sizing.shares is not None
+                else "开盘可用现金不足以买入一整股。"
+            )
             return order.event(
-                "cancel",
-                bar_index,
-                "INSUFFICIENT_CASH",
-                "开盘可用现金不足以买入一整股。",
-                price=price,
+                "cancel", bar_index, "INSUFFICIENT_CASH", reason, price=price
             )
         order = replace(order, quantity=quantity)
     return ledger.fill(
@@ -87,81 +98,87 @@ def execute_pending(
     )
 
 
-def simulate_rules(
-    window: RunWindow,
-    ledger: Ledger,
-    benchmark: BenchmarkInfo,
-    params: SmaParameters | None,
+def simulate_bars(
+    window: RunWindow, ledger: Ledger, benchmark: BenchmarkInfo, on_bar: OnBar
 ) -> Simulation:
-    closes = tuple(bar.close for bar in window.warmup) + tuple(
-        bar.close for day in window.sessions for bar in day
-    )
-    fast = average_series(closes, params.fast) if params is not None else []
-    slow = average_series(closes, params.slow) if params is not None else []
     capital = ledger.cash
-    first_index = len(window.warmup)
-    current_index = first_index
-    pending: Order | None = None
+    index = len(window.warmup)
     for session in window.sessions:
         events: list[Event] = []
         states: list[BarState] = []
         for bar_index, bar in enumerate(session):
-            if params is None:
-                if current_index == first_index and benchmark.position:
-                    order = ledger.order(
-                        "BUY", benchmark.price, benchmark.position, bar_index
-                    )
-                    events.append(
-                        ledger.fill(
-                            order,
-                            bar_index,
-                            benchmark.price,
-                            "HOLD_ENTRY",
-                            "买入持有，在区间首根开盘建仓。",
-                        )
-                    )
-            else:
-                if pending is not None:
-                    events.append(
-                        execute_pending(
-                            ledger, pending, bar_index, bar.open, params.allocation_pct
-                        )
-                    )
-                    pending = None
-                if ledger.position:
-                    exit_signal = risk_exit(bar, ledger.entry_price, params)
-                    if exit_signal is not None:
-                        raw_price, code, reason = exit_signal
-                        price = ledger.execution.market("SELL", raw_price)
-                        order = ledger.order("SELL", price, ledger.position, bar_index)
-                        events.append(
-                            ledger.fill(order, bar_index, price, code, reason)
-                        )
-
-                if current_index < len(closes) - 1:
-                    signal = crosses(fast, slow, current_index)
-                    side: Side = "SELL" if ledger.position else "BUY"
-                    if signal == side:
-                        size = ledger.position or ledger.execution.affordable(
-                            ledger.cash * params.allocation_pct / 100,
-                            ledger.execution.market("BUY", bar.close),
-                        )
-                        if size:
-                            pending = ledger.order(side, bar.close, size, bar_index)
-                            code = "SIGNAL_ENTRY" if side == "BUY" else "SIGNAL_EXIT"
-                            events.append(
-                                pending.event(
-                                    "submit",
-                                    bar_index,
-                                    code,
-                                    "收盘信号，下一根 K 线开盘模拟执行。当前价格和股数为信号时估算。",
-                                )
-                            )
+            on_bar(bar, index, bar_index, events)
             pnl = ledger.cash + ledger.position * bar.close - capital
             state = BarState(bar, ledger.position, benchmark.pnl(bar.close), pnl)
             states.append(state)
-            current_index += 1
+            index += 1
             day = None
             if bar_index == len(session) - 1:
                 day = DayResult(session[0].trading_date, tuple(states), tuple(events))
             yield state, day
+
+
+def simulate_signals(
+    window: RunWindow,
+    ledger: Ledger,
+    benchmark: BenchmarkInfo,
+    signal: Signal,
+    sizing: Sizing,
+    risk: RiskSettings,
+    *,
+    trailing_stop_pct: float = 0,
+    max_holding_bars: int | None = None,
+) -> Simulation:
+    final_index = len(window.warmup) + sum(map(len, window.sessions)) - 1
+    pending: Order | None = None
+    entry_index = 0
+    peak = 0.0
+
+    def on_bar(bar: Bar, index: int, bar_index: int, events: list[Event]) -> None:
+        nonlocal pending, entry_index, peak
+        if pending is not None:
+            was_flat = not ledger.position
+            events.append(execute_pending(ledger, pending, bar_index, bar.open, sizing))
+            pending = None
+            if was_flat and ledger.position:
+                entry_index = index
+                peak = ledger.entry_price
+
+        if ledger.position:
+            # Only completed bars may raise the trailing stop used on this bar.
+            trailing_stop = (
+                peak * (1 - trailing_stop_pct / 100) if trailing_stop_pct else None
+            )
+            exit_signal = risk_exit(bar, ledger.entry_price, risk, trailing_stop)
+            if exit_signal is not None:
+                raw_price, code, reason = exit_signal
+                price = ledger.execution.market("SELL", raw_price)
+                order = ledger.order("SELL", price, ledger.position, bar_index)
+                events.append(ledger.fill(order, bar_index, price, code, reason))
+            peak = max(peak, bar.high)
+
+        if index == final_index:
+            return
+        holding_limit = (
+            ledger.position > 0
+            and max_holding_bars is not None
+            and index - entry_index + 1 >= max_holding_bars
+        )
+        side = "SELL" if holding_limit else signal(index, bool(ledger.position))
+        if side is None:
+            return
+        size = (
+            ledger.position
+            if side == "SELL"
+            else sizing.quantity(ledger, ledger.execution.market("BUY", bar.close))
+        )
+        if size:
+            pending = ledger.order(side, bar.close, size, bar_index)
+            code = "SIGNAL_ENTRY" if side == "BUY" else "SIGNAL_EXIT"
+            reason = "收盘信号，下一根 K 线开盘模拟执行。当前价格和股数为信号时估算。"
+            if holding_limit:
+                code = "MAX_HOLDING_BARS"
+                reason = "已达到最大持仓 K 线数，下一根 K 线开盘出场。"
+            events.append(pending.event("submit", bar_index, code, reason))
+
+    return simulate_bars(window, ledger, benchmark, on_bar)

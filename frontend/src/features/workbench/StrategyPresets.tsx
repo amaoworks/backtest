@@ -4,11 +4,13 @@ import {
   strategyDisplayName,
   suggestPresetName,
   type SetupInput,
+  type StrategySchema,
 } from "../../lib/form";
 import type { SavedStrategyItem } from "./types";
 
 export function StrategyPresets({
   form,
+  strategies,
   presets,
   activePresetId,
   disabled,
@@ -18,6 +20,7 @@ export function StrategyPresets({
   onDelete,
 }: {
   form: SetupInput;
+  strategies: StrategySchema[];
   presets: SavedStrategyItem[];
   activePresetId: string | null;
   disabled: boolean;
@@ -39,7 +42,13 @@ export function StrategyPresets({
 
   function openSaveBox() {
     if (!saveOpen) {
-      setName(activePreset?.name ?? suggestPresetName(form));
+      setName(
+        activePreset?.name ??
+          suggestPresetName(
+            form,
+            strategies.find((item) => item.id === form.strategyId),
+          ),
+      );
       setDescription(activePreset?.description ?? "");
     }
     setSaveOpen((prev) => !prev);
@@ -119,6 +128,10 @@ export function StrategyPresets({
       {presets.length > 0 ? (
         <div className="preset-list" aria-label="已保存方案列表">
           {presets.map((preset) => {
+            const definition = strategies.find(
+              (item) => item.id === preset.strategy_id,
+            );
+            const summary = presetSummary(definition, preset.params);
             const isActive = preset.id === activePresetId;
             return (
               <div
@@ -135,8 +148,8 @@ export function StrategyPresets({
                     <span className="tag">{preset.period}</span>
                   </span>
                   <span className="preset-card-meta">
-                    {strategyDisplayName(preset.strategy_id)} ·{" "}
-                    {presetSummary(preset.strategy_id, preset.params)}
+                    {strategyDisplayName(strategies, preset.strategy_id)}
+                    {summary ? ` · ${summary}` : ""}
                   </span>
                   {preset.description ? (
                     <span className="preset-card-desc">
