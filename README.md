@@ -83,7 +83,7 @@ curl --fail http://127.0.0.1:8080/api/health
 #### 方式一：网页后台配置（推荐）
 
 1. 在 `.env` 中配置 `OIDC_ADMIN_GROUPS`（逗号分隔的 YPASS 权限组名，例如 `OIDC_ADMIN_GROUPS=backtest-admin`），并确保已配置至少 32 字节的 `SESSION_SECRET`（或单独设置 `CONFIG_ENCRYPTION_KEY` 用于加密存储私钥）。
-2. 管理员通过 YPASS 登录后，点击工作台右上角「富途配置」打开弹窗，填写 AppKey、选择签名算法并粘贴或导入 `.pem` 私钥。
+2. 管理员通过 YPASS 登录后，点击工作台右上角「行情源」打开弹窗，在「富途」页填写 AppKey、选择签名算法并粘贴或导入 `.pem` 私钥。Massive 和 Tiingo 的密钥，以及三个源的先后顺序，也在这个弹窗里配置。
 3. 可先点「测试连接」当场校验签名与历史 K 线额度，点击「保存配置」后私钥以 AES-256-GCM 加密写入数据库且永不回显，API 与 Worker 自动热更新，无需重启容器。
 
 #### 方式二：通过 `.env` 环境变量配置（作为兜底默认值）
@@ -103,8 +103,8 @@ FUTU_API_PRIVATE_KEY_FILE=/data/futu_api_ed25519.pem
 ./dev.sh docker
 ```
 
-- 未配置密钥时，应用仍可启动，CSV 回测可用。`/api/health` 里 `futu.status` 为 `down`。
-- 密钥可用且额度查询成功后，`futu.status` 为 `ok`，工作台可以选择「富途」提交已收盘区间的回测。
+- 未配置任何在线行情密钥时，应用仍可启动，CSV 回测可用。`/api/health` 里 `futu.status` 为 `down`。这个字段表示整条在线行情，任一已配置的源在线即为 `ok`。
+- 至少有一个源可用后，工作台可以选择「在线行情」提交已收盘区间的回测。顺序默认是富途、Massive、Tiingo：前面的源先覆盖，后面的源补缺口。前复权日 K 走富途或 Tiingo 复权价；5 分钟前复权只走富途；Massive 只提供不复权。
 - 历史 K 线额度按账号单独计算，和以前的 OpenD 额度不共用。分 K 的结束日在 WebAPI 中不含当天，客户端会自动把截止日加一天。
 
 ### 使用 GHCR 镜像

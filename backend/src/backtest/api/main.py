@@ -14,7 +14,7 @@ from backtest.api.errors import ApiError, error_response
 from backtest.api.routes import health_payload, router
 from backtest.config import Settings
 from backtest.data.futu_client import HistoryClient
-from backtest.data.futu_config import ManagedFutuClient
+from backtest.data.quote_config import CompositeQuoteClient
 from backtest.db.migrate import upgrade_database
 from backtest.db.session import make_session_factory
 
@@ -97,7 +97,7 @@ def create_app(
     )
     app.state.settings = settings
     app.state.sessions = make_session_factory(settings.sqlite_url())
-    app.state.quote_client = quote_client or ManagedFutuClient(
+    app.state.quote_client = quote_client or CompositeQuoteClient(
         app.state.sessions, settings
     )
     app.state.oauth = oauth

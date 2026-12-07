@@ -325,3 +325,205 @@ def test_futu_config_decrypt_error_is_surfaced_cleanly(tmp_path: Path) -> None:
         effective = load_effective_futu_config(session, rotated_settings)
         assert effective.decrypt_error is not None
         assert "解密失败" in effective.decrypt_error
+
+
+def test_admin_configures_massive_tiingo_and_quote_order(tmp_path: Path) -> None:
+    oidc = OidcProvider()
+    issuer = oidc.start()
+    port = _free_port()
+    cert, key = _tls(tmp_path)
+    base = f"https://127.0.0.1:{port}"
+    _use(base)
+    settings = Settings(
+        app_env="dev",
+        data_dir=tmp_path / "data",
+        public_url=base,
+        session_secret="b" * 32,
+        oidc_issuer=issuer,
+        oidc_client_id="backtest",
+        oidc_client_secret="backtest-secret",
+        oidc_admin_groups="backtest-admin",
+        massive_api_key="",
+        tiingo_api_token="",
+        futu_api_key="",
+    )
+    seen: list[str] = []
+
+    def sender(
+        method: str, url: str, headers: Mapping[str, str], body: bytes | None
+    ) -> HttpResult:
+        del method, body
+        seen.append(f"{headers.get('Authorization', '')} {url}")
+        if "tiingo" in url:
+            return HttpResult(200, {}, {"message": "ok"})
+        return HttpResult(200, {}, {"status": "OK", "results": {"ticker": "AAPL"}})
+
+    app = create_app(settings)
+    app.state.massive_test_sender = sender
+    app.state.tiingo_test_sender = sender
+    quote = app.state.quote_client
+    server, _ = _serve(app, port=port, cert=cert, key=key)
+    stack = {"base": base, "provider": oidc}
+    secret = "massive-secret-key-1234"
+    token = "tiingo-secret-token-9876"
+    try:
+        with closing(_login(stack, sub="bob", groups=["backtest"])) as bob:
+            assert bob.get("/api/admin/sources").status_code == 403
+            assert (
+                bob.put(
+                    "/api/admin/sources/policy",
+                    headers=HEADERS,
+                    json={
+                        "priority": ["futu", "massive", "tiingo"],
+                        "enabled": {"futu": True, "massive": True, "tiingo": True},
+                    },
+                ).status_code
+                == 403
+            )
+            assert (
+                bob.put(
+                    "/api/admin/sources/massive",
+                    headers=HEADERS,
+                    json={"api_key": secret},
+                ).status_code
+                == 403
+            )
+            assert (
+                bob.post(
+                    "/api/admin/sources/massive/test", headers=HEADERS, json={}
+                ).status_code
+                == 403
+            )
+
+        with closing(
+            _login(stack, sub="alice", groups=["backtest", "backtest-admin"])
+        ) as alice:
+            initial = alice.get("/api/admin/sources")
+            assert initial.status_code == 200
+            body = initial.json()
+            assert body["priority"] == ["futu", "massive", "tiingo"]
+            assert body["policy_source"] == "env"
+            assert body["massive"]["has_api_key"] is False
+            assert body["tiingo"]["source"] == "env"
+            assert body["connections"]["futu"]["status"] == "unknown"
+            assert quote.configured is False
+            version = quote.config_version()
+
+            rejected = alice.put(
+                "/api/admin/sources/massive",
+                headers=HEADERS,
+                json={"api_base": "not-a-url", "api_key": secret},
+            )
+            assert rejected.status_code == 422
+
+            draft = alice.post(
+                "/api/admin/sources/massive/test",
+                headers=HEADERS,
+                json={"api_key": "draft-key-abcdef", "rate_limit": 9},
+            )
+            assert draft.status_code == 200
+            assert draft.json()["ok"] is True
+            assert seen[-1].startswith("Bearer draft-key-abcdef ")
+            assert (
+                alice.get("/api/admin/sources").json()["massive"]["has_api_key"]
+                is False
+            )
+
+            saved = alice.put(
+                "/api/admin/sources/massive",
+                headers=HEADERS,
+                json={
+                    "api_base": "https://api.massive.com",
+                    "api_key": secret,
+                    "rate_limit_per_minute": 7,
+                },
+            )
+            assert saved.status_code == 200
+            massive = saved.json()["massive"]
+            assert massive["source"] == "database"
+            assert massive["has_api_key"] is True
+            assert massive["api_key_masked"] == "mass…1234"
+            assert massive["rate_limit"] == 7
+            assert secret not in saved.text
+            assert quote.configured is True
+            assert quote.config_version() != version
+
+            kept = alice.put(
+                "/api/admin/sources/massive",
+                headers=HEADERS,
+                json={
+                    "api_base": "https://api.massive.com",
+                    "rate_limit_per_minute": 8,
+                },
+            )
+            assert kept.json()["massive"]["api_key_masked"] == "mass…1234"
+            assert kept.json()["massive"]["rate_limit"] == 8
+
+            checked = alice.post(
+                "/api/admin/sources/massive/test", headers=HEADERS, json={}
+            )
+            assert checked.json()["ok"] is True
+            assert checked.json()["message"] == "Massive 连接成功。"
+            assert seen[-1].startswith(f"Bearer {secret} ")
+
+            cleared = alice.put(
+                "/api/admin/sources/massive",
+                headers=HEADERS,
+                json={"api_base": "https://api.massive.com", "clear_api_key": True},
+            )
+            assert cleared.json()["massive"]["has_api_key"] is False
+            reset = alice.delete("/api/admin/sources/massive", headers=HEADERS)
+            assert reset.json()["massive"]["source"] == "env"
+
+            tiingo = alice.put(
+                "/api/admin/sources/tiingo",
+                headers=HEADERS,
+                json={
+                    "api_base": "https://api.tiingo.com",
+                    "api_key": token,
+                    "rate_limit_per_hour": 40,
+                },
+            )
+            assert tiingo.status_code == 200
+            assert tiingo.json()["tiingo"]["api_key_masked"] == "tiin…9876"
+            assert token not in tiingo.text
+            tested = alice.post(
+                "/api/admin/sources/tiingo/test", headers=HEADERS, json={}
+            )
+            assert tested.json() == {"ok": True, "message": "Tiingo 连接成功。"}
+            assert f"Token {token} " in seen[-1]
+            assert "token=" not in seen[-1].lower()
+
+            ordered = alice.put(
+                "/api/admin/sources/policy",
+                headers=HEADERS,
+                json={
+                    "priority": ["tiingo", "futu", "massive"],
+                    "enabled": {"futu": True, "massive": False, "tiingo": True},
+                },
+            )
+            assert ordered.status_code == 200
+            assert ordered.json()["priority"] == ["tiingo", "futu", "massive"]
+            assert ordered.json()["enabled"]["massive"] is False
+            assert ordered.json()["policy_source"] == "database"
+            duplicate = alice.put(
+                "/api/admin/sources/policy",
+                headers=HEADERS,
+                json={
+                    "priority": ["futu", "futu", "massive"],
+                    "enabled": {"futu": True, "massive": True, "tiingo": True},
+                },
+            )
+            assert duplicate.status_code == 422
+
+        with session_scope(app.state.sessions) as session:
+            actions = set(session.scalars(select(AuditLog.action)).all())
+        assert {
+            "massive_config_update",
+            "massive_config_reset",
+            "tiingo_config_update",
+            "quote_policy_update",
+        } <= actions
+    finally:
+        server.should_exit = True
+        oidc.stop()

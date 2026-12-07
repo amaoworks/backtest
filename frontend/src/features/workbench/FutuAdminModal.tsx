@@ -2,7 +2,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { formatDateTimeEt } from "../../lib/time";
-import type { AdminFutuStatus, AdminFutuTestResult } from "./types";
+import type {
+  AdminFutuStatus,
+  AdminFutuTestResult,
+  AdminSourcesStatus,
+  AdminTokenConfig,
+  QuoteSourceName,
+} from "./types";
 
 function keySourceLabel(
   source: AdminFutuStatus["config"]["private_key_source"],
@@ -172,7 +178,7 @@ function FutuAdminForm({
         </span>
         {data.checked_at ? (
           <span className="subline">
-            上次检查：{formatDateTimeEt(data.checked_at)} ET
+            上次检查：{formatDateTimeEt(data.checked_at)}
           </span>
         ) : null}
       </div>
@@ -331,7 +337,7 @@ function FutuAdminForm({
 
       {config.updated_at ? (
         <p className="subline">
-          最近更新：{formatDateTimeEt(config.updated_at)} ET
+          最近更新：{formatDateTimeEt(config.updated_at)}
           {config.updated_by ? ` · 操作人 ${config.updated_by}` : ""}
         </p>
       ) : null}
@@ -380,6 +386,388 @@ function FutuAdminForm({
   );
 }
 
+const SOURCE_LABEL: Record<QuoteSourceName, string> = {
+  futu: "富途",
+  massive: "Massive",
+  tiingo: "Tiingo",
+};
+
+function moveItem(items: QuoteSourceName[], index: number, direction: -1 | 1) {
+  const next = index + direction;
+  if (next < 0 || next >= items.length) return items;
+  const copy = items.slice();
+  const [item] = copy.splice(index, 1);
+  copy.splice(next, 0, item);
+  return copy;
+}
+
+function PolicyForm({
+  data,
+  onUpdated,
+}: {
+  data: AdminSourcesStatus;
+  onUpdated: (next: AdminSourcesStatus) => void;
+}) {
+  const [order, setOrder] = useState(data.priority);
+  const [enabled, setEnabled] = useState(data.enabled);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    tone: "ok" | "error";
+    text: string;
+  } | null>(null);
+
+  async function handleSave() {
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const updated = await api<AdminSourcesStatus>(
+        "/api/admin/sources/policy",
+        {
+          method: "PUT",
+          body: JSON.stringify({ priority: order, enabled }),
+        },
+      );
+      setFeedback({
+        tone: "ok",
+        text: "复合顺序已保存，下一次拉行情会按新顺序补齐缺口。",
+      });
+      onUpdated(updated);
+    } catch (error) {
+      setFeedback({
+        tone: "error",
+        text: error instanceof Error ? error.message : "保存顺序失败",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      className="modal-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void handleSave();
+      }}
+    >
+      <p className="subline">
+        回测按从上到下的顺序取数。前面的源已经覆盖的 K
+        线会保留，后面的源只补缺的交易日。前复权日 K 使用富途或 Tiingo
+        复权价；Massive 只有拆股调整，只参与不复权。5 分钟前复权只走富途。
+      </p>
+      <ol className="source-order">
+        {order.map((name, index) => {
+          const connection = data.connections[name];
+          return (
+            <li key={name}>
+              <label className="checkbox-inline">
+                <input
+                  type="checkbox"
+                  checked={enabled[name]}
+                  aria-label={`${SOURCE_LABEL[name]}参与复合`}
+                  onChange={(event) =>
+                    setEnabled({ ...enabled, [name]: event.target.checked })
+                  }
+                />
+                <span>{SOURCE_LABEL[name]}</span>
+              </label>
+              <span className={`tag ${connection.connected ? "ok" : ""}`}>
+                {connection.connected
+                  ? "在线"
+                  : connection.status === "off"
+                    ? "未启用"
+                    : "离线"}
+              </span>
+              <span className="toolbar">
+                <button
+                  type="button"
+                  className="btn-small"
+                  disabled={index === 0}
+                  onClick={() => setOrder(moveItem(order, index, -1))}
+                >
+                  上移
+                </button>
+                <button
+                  type="button"
+                  className="btn-small"
+                  disabled={index === order.length - 1}
+                  onClick={() => setOrder(moveItem(order, index, 1))}
+                >
+                  下移
+                </button>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {data.policy_source === "database" && data.updated_at ? (
+        <p className="subline">
+          最近更新：{formatDateTimeEt(data.updated_at)}
+          {data.updated_by ? ` · 操作人 ${data.updated_by}` : ""}
+        </p>
+      ) : (
+        <p className="subline">
+          当前顺序来自环境变量或默认值：富途、Massive、Tiingo。
+        </p>
+      )}
+      {feedback ? (
+        <div
+          className={
+            feedback.tone === "ok" ? "admin-feedback ok" : "error-card"
+          }
+          role={feedback.tone === "ok" ? "status" : "alert"}
+        >
+          {feedback.text}
+        </div>
+      ) : null}
+      <div className="modal-actions">
+        <span />
+        <button type="submit" className="primary" disabled={saving}>
+          {saving ? "保存中…" : "保存顺序"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function TokenSourceForm({
+  kind,
+  config,
+  onUpdated,
+}: {
+  kind: "massive" | "tiingo";
+  config: AdminTokenConfig;
+  onUpdated: (next: AdminSourcesStatus) => void;
+}) {
+  const label = kind === "massive" ? "Massive" : "Tiingo";
+  const [apiBase, setApiBase] = useState(config.api_base);
+  const [apiKey, setApiKey] = useState("");
+  const [clearKey, setClearKey] = useState(false);
+  const [rateLimit, setRateLimit] = useState(config.rate_limit);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    tone: "ok" | "error";
+    text: string;
+  } | null>(null);
+  const rateName = kind === "massive" ? "每分钟限频" : "每小时限频";
+  const rateMax = kind === "massive" ? 300 : 20000;
+
+  async function handleTest() {
+    setTesting(true);
+    setFeedback(null);
+    try {
+      const result = await api<AdminFutuTestResult>(
+        `/api/admin/sources/${kind}/test`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            api_base: apiBase.trim() || null,
+            api_key: apiKey.trim() || null,
+            clear_api_key: clearKey,
+            rate_limit: rateLimit,
+          }),
+        },
+      );
+      setFeedback({ tone: result.ok ? "ok" : "error", text: result.message });
+    } catch (error) {
+      setFeedback({
+        tone: "error",
+        text: error instanceof Error ? error.message : "连接测试失败",
+      });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function handleSave() {
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const body =
+        kind === "massive"
+          ? {
+              api_base: apiBase.trim(),
+              api_key: apiKey.trim() || null,
+              clear_api_key: clearKey,
+              rate_limit_per_minute: rateLimit,
+            }
+          : {
+              api_base: apiBase.trim(),
+              api_key: apiKey.trim() || null,
+              clear_api_key: clearKey,
+              rate_limit_per_hour: rateLimit,
+            };
+      const updated = await api<AdminSourcesStatus>(
+        `/api/admin/sources/${kind}`,
+        {
+          method: "PUT",
+          body: JSON.stringify(body),
+        },
+      );
+      setApiKey("");
+      setClearKey(false);
+      setFeedback({
+        tone: "ok",
+        text: "配置已保存，API 与 Worker 将自动热更新。",
+      });
+      onUpdated(updated);
+    } catch (error) {
+      setFeedback({
+        tone: "error",
+        text: error instanceof Error ? error.message : "保存配置失败",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleReset() {
+    setResetting(true);
+    setFeedback(null);
+    try {
+      const updated = await api<AdminSourcesStatus>(
+        `/api/admin/sources/${kind}`,
+        {
+          method: "DELETE",
+        },
+      );
+      setApiKey("");
+      setClearKey(false);
+      setFeedback({ tone: "ok", text: "已恢复为环境变量默认配置。" });
+      onUpdated(updated);
+    } catch (error) {
+      setFeedback({
+        tone: "error",
+        text: error instanceof Error ? error.message : "恢复默认配置失败",
+      });
+    } finally {
+      setResetting(false);
+    }
+  }
+
+  const busy = saving || testing || resetting;
+
+  return (
+    <form
+      className="modal-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void handleSave();
+      }}
+    >
+      <p className="subline">
+        {kind === "massive"
+          ? "Massive 提供不复权的日 K 和 5 分钟。免费档大约覆盖滚动两年，当天数据要到美东 20:15 之后。"
+          : "Tiingo 日 K 用复权价作为前复权，原始价作为不复权。5 分钟没有分红复权，只参与不复权。"}
+      </p>
+      <label className="field">
+        API 地址
+        <input
+          aria-label={`${label} API 地址`}
+          value={apiBase}
+          onChange={(event) => setApiBase(event.target.value)}
+        />
+      </label>
+      <label className="field">
+        <span className="field-head">
+          <span>{kind === "massive" ? "API Key" : "API Token"}</span>
+          <em>
+            {config.has_api_key
+              ? `当前 ${config.api_key_masked}，留空保留`
+              : "未配置"}
+          </em>
+        </span>
+        <input
+          aria-label={`${label} 密钥`}
+          autoComplete="off"
+          value={apiKey}
+          onChange={(event) => {
+            setApiKey(event.target.value);
+            if (event.target.value.trim()) setClearKey(false);
+          }}
+          placeholder={
+            config.has_api_key
+              ? `${config.api_key_masked}（留空保持不变）`
+              : kind === "massive"
+                ? "填写 Massive API Key"
+                : "填写 Tiingo API Token"
+          }
+        />
+        {config.has_api_key ? (
+          <label className="checkbox-inline">
+            <input
+              type="checkbox"
+              checked={clearKey}
+              onChange={(event) => {
+                setClearKey(event.target.checked);
+                if (event.target.checked) setApiKey("");
+              }}
+            />
+            <span>保存时清除已保存的密钥</span>
+          </label>
+        ) : null}
+      </label>
+      <label className="field">
+        <span className="field-head">
+          <span>{rateName}</span>
+          <em>1–{rateMax}</em>
+        </span>
+        <input
+          aria-label={`${label} ${rateName}`}
+          type="number"
+          min={1}
+          max={rateMax}
+          value={rateLimit}
+          onChange={(event) => setRateLimit(Number(event.target.value))}
+        />
+      </label>
+      <p className="subline">
+        来源：{config.source === "database" ? "网页后台" : "环境变量"}
+        {config.updated_at
+          ? ` · 最近更新 ${formatDateTimeEt(config.updated_at)}`
+          : ""}
+        {config.updated_by ? ` · ${config.updated_by}` : ""}
+      </p>
+      {feedback ? (
+        <div
+          className={
+            feedback.tone === "ok" ? "admin-feedback ok" : "error-card"
+          }
+          role={feedback.tone === "ok" ? "status" : "alert"}
+        >
+          {feedback.text}
+        </div>
+      ) : null}
+      <div className="modal-actions">
+        <div className="toolbar">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleTest()}
+          >
+            {testing ? "测试中…" : "测试连接"}
+          </button>
+          {config.source === "database" ? (
+            <button
+              type="button"
+              className="btn-danger"
+              disabled={busy}
+              onClick={() => void handleReset()}
+            >
+              {resetting ? "恢复中…" : "恢复环境变量默认"}
+            </button>
+          ) : null}
+        </div>
+        <button type="submit" className="primary" disabled={busy}>
+          {saving ? "保存中…" : "保存配置"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function FutuAdminModal({
   open,
   onClose,
@@ -388,9 +776,15 @@ export function FutuAdminModal({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const [tab, setTab] = useState<"mix" | QuoteSourceName>("mix");
   const status = useQuery({
     queryKey: ["admin-futu"],
     queryFn: () => api<AdminFutuStatus>("/api/admin/futu"),
+    enabled: open,
+  });
+  const sources = useQuery({
+    queryKey: ["admin-sources"],
+    queryFn: () => api<AdminSourcesStatus>("/api/admin/sources"),
     enabled: open,
   });
 
@@ -425,10 +819,10 @@ export function FutuAdminModal({
       >
         <div className="panel-head">
           <div>
-            <h2 id="futu-admin-title">富途 WebAPI 配置</h2>
+            <h2 id="futu-admin-title">行情源</h2>
             <p className="subline">
-              私钥使用 AES-256-GCM 加密保存且永不回显；保存后 API 与 Worker
-              自动生效，无需重启。
+              富途、Massive 和 Tiingo
+              组成一条在线行情。密钥保存在数据库后热更新，无需重启。富途私钥加密保存且不回显。
             </p>
           </div>
           <button
@@ -441,26 +835,85 @@ export function FutuAdminModal({
           </button>
         </div>
 
-        {status.isPending ? (
+        <div className="source-tabs" role="tablist" aria-label="行情源分类">
+          {(
+            [
+              ["mix", "复合"],
+              ["futu", "富途"],
+              ["massive", "Massive"],
+              ["tiingo", "Tiingo"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={tab === id ? "active" : ""}
+              onClick={() => setTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === "futu" ? (
+          status.isPending ? (
+            <p className="muted" role="status">
+              正在加载富途配置…
+            </p>
+          ) : status.isError ? (
+            <div className="error-card" role="alert">
+              <strong>
+                {status.error instanceof Error
+                  ? status.error.message
+                  : "加载富途配置失败"}
+              </strong>
+            </div>
+          ) : (
+            <FutuAdminForm
+              key={formKey}
+              data={status.data}
+              onClose={onClose}
+              onUpdated={(next) => {
+                queryClient.setQueryData(["admin-futu"], next);
+                void queryClient.invalidateQueries({
+                  queryKey: ["admin-futu"],
+                });
+                void queryClient.invalidateQueries({
+                  queryKey: ["admin-sources"],
+                });
+                void queryClient.invalidateQueries({ queryKey: ["health"] });
+              }}
+            />
+          )
+        ) : sources.isPending ? (
           <p className="muted" role="status">
-            正在加载富途配置…
+            正在加载行情源…
           </p>
-        ) : status.isError ? (
+        ) : sources.isError ? (
           <div className="error-card" role="alert">
             <strong>
-              {status.error instanceof Error
-                ? status.error.message
-                : "加载富途配置失败"}
+              {sources.error instanceof Error
+                ? sources.error.message
+                : "加载行情源失败"}
             </strong>
           </div>
-        ) : (
-          <FutuAdminForm
-            key={formKey}
-            data={status.data}
-            onClose={onClose}
+        ) : tab === "mix" ? (
+          <PolicyForm
+            data={sources.data}
             onUpdated={(next) => {
-              queryClient.setQueryData(["admin-futu"], next);
-              void queryClient.invalidateQueries({ queryKey: ["admin-futu"] });
+              queryClient.setQueryData(["admin-sources"], next);
+              void queryClient.invalidateQueries({ queryKey: ["health"] });
+            }}
+          />
+        ) : (
+          <TokenSourceForm
+            key={tab}
+            kind={tab}
+            config={sources.data[tab]}
+            onUpdated={(next) => {
+              queryClient.setQueryData(["admin-sources"], next);
               void queryClient.invalidateQueries({ queryKey: ["health"] });
             }}
           />

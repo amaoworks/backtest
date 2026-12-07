@@ -57,6 +57,7 @@ class Upload(Base):
 class CoverageSegment(Base):
     __tablename__ = "coverage_segments"
 
+    namespace: Mapped[str] = mapped_column(primary_key=True, server_default="futu")
     symbol: Mapped[str] = mapped_column(primary_key=True)
     period: Mapped[str] = mapped_column(primary_key=True)
     adjustment: Mapped[str] = mapped_column(primary_key=True)
@@ -144,6 +145,12 @@ class Worker(Base):
     quota_used: Mapped[int | None]
     quota_remaining: Mapped[int | None]
     futu_checked_at: Mapped[datetime | None]
+    massive_status: Mapped[str | None] = mapped_column(default=None)
+    massive_detail: Mapped[str | None] = mapped_column(default=None)
+    massive_checked_at: Mapped[datetime | None] = mapped_column(default=None)
+    tiingo_status: Mapped[str | None] = mapped_column(default=None)
+    tiingo_detail: Mapped[str | None] = mapped_column(default=None)
+    tiingo_checked_at: Mapped[datetime | None] = mapped_column(default=None)
 
 
 class AuditLog(Base):
@@ -201,6 +208,43 @@ class FutuSetting(Base):
     sign_alg: Mapped[str] = mapped_column(default="Ed25519")
     rate_limit_per_30s: Mapped[int] = mapped_column(default=40)
     time_key_semantics: Mapped[str] = mapped_column(default="bar_start")
+    version: Mapped[int] = mapped_column(default=1)
+    updated_by: Mapped[str | None] = mapped_column(default=None)
+    updated_at: Mapped[datetime]
+
+
+class MassiveSetting(Base):
+    __tablename__ = "massive_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    api_base: Mapped[str]
+    api_key: Mapped[str]
+    rate_limit_per_minute: Mapped[int] = mapped_column(default=5)
+    version: Mapped[int] = mapped_column(default=1)
+    updated_by: Mapped[str | None] = mapped_column(default=None)
+    updated_at: Mapped[datetime]
+
+
+class TiingoSetting(Base):
+    __tablename__ = "tiingo_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    api_base: Mapped[str]
+    api_token: Mapped[str]
+    rate_limit_per_hour: Mapped[int] = mapped_column(default=50)
+    version: Mapped[int] = mapped_column(default=1)
+    updated_by: Mapped[str | None] = mapped_column(default=None)
+    updated_at: Mapped[datetime]
+
+
+class QuotePolicy(Base):
+    __tablename__ = "quote_policy"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    priority: Mapped[str]
+    futu_enabled: Mapped[int] = mapped_column(default=1)
+    massive_enabled: Mapped[int] = mapped_column(default=1)
+    tiingo_enabled: Mapped[int] = mapped_column(default=1)
     version: Mapped[int] = mapped_column(default=1)
     updated_by: Mapped[str | None] = mapped_column(default=None)
     updated_at: Mapped[datetime]

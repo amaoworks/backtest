@@ -238,7 +238,7 @@ export function SetupPanel({
         <div className="inspector-scroll">
           {quoteDown && form.source === "futu" ? (
             <div className="notice notice-row" role="note">
-              <span>富途行情离线，可切到 CSV 上传回测。</span>
+              <span>在线行情离线，可切到 CSV 上传回测。</span>
               <button
                 type="button"
                 className="btn-small"
@@ -266,7 +266,7 @@ export function SetupPanel({
                     })
                   }
                 >
-                  <option value="futu">富途</option>
+                  <option value="futu">在线行情</option>
                   <option value="upload">我的上传</option>
                 </select>
               </label>

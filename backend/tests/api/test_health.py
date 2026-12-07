@@ -1,5 +1,6 @@
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -7,10 +8,14 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from backtest.api.main import create_app
+from backtest.clock import utcnow
 from backtest.config import Settings
-from backtest.db.models import Worker
+from backtest.data.futu_client import HttpResult
+from backtest.data.quote_config import CompositeQuoteClient
+from backtest.db.models import QuotePolicy, Worker
 from backtest.db.session import make_session_factory, session_scope
-from backtest.jobs.worker import serve
+from backtest.jobs.quote import QuoteRequests
+from backtest.jobs.worker import _probe, serve
 
 
 @pytest.fixture
@@ -179,6 +184,143 @@ async def test_worker_probe_updates_futu_health_immediately(tmp_path: Path) -> N
     finally:
         stop.set()
         thread.join(5)
+
+
+@pytest.mark.anyio
+async def test_composite_health_is_online_when_any_source_is_fresh(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(
+        app_env="dev",
+        data_dir=tmp_path,
+        public_url="http://testserver",
+        futu_api_key="",
+        massive_api_key="",
+        tiingo_api_token="",
+    )
+    app = create_app(settings)
+    now = utcnow()
+    with session_scope(app.state.sessions) as session:
+        session.add(
+            Worker(
+                id="worker-1",
+                started_at=now,
+                heartbeat_at=now,
+                version="test",
+                futu_status="down",
+                futu_detail="未配置富途 WebAPI 的 AppKey 或私钥。",
+                futu_checked_at=now,
+                massive_status="ok",
+                massive_checked_at=now,
+                tiingo_status="down",
+                tiingo_detail="Tiingo API Token 无效。",
+                tiingo_checked_at=now,
+            )
+        )
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        body = (await client.get("/api/health")).json()
+    assert body["futu"] == {"status": "ok", "detail": "Massive 在线"}
+
+
+@pytest.mark.anyio
+async def test_unconfigured_composite_names_the_quote_sources(tmp_path: Path) -> None:
+    settings = Settings(
+        app_env="dev",
+        data_dir=tmp_path,
+        public_url="http://testserver",
+        futu_api_key="",
+        massive_api_key="",
+        tiingo_api_token="",
+    )
+    app = create_app(settings)
+    stop = threading.Event()
+    thread = threading.Thread(
+        target=serve, args=(settings, app.state.quote_client, stop), daemon=True
+    )
+    thread.start()
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            body: dict[str, object] = {}
+            for _ in range(30):
+                body = (await client.get("/api/health")).json()
+                futu = body.get("futu")
+                if isinstance(futu, dict) and futu.get("detail") != "尚未检查富途行情":
+                    break
+                time.sleep(0.1)
+            assert body["futu"] == {
+                "status": "down",
+                "detail": "未配置行情源。请在管理后台填写富途、Massive 或 Tiingo。",
+            }
+    finally:
+        stop.set()
+        thread.join(5)
+
+
+@pytest.mark.anyio
+async def test_disabling_the_last_source_clears_online_status(tmp_path: Path) -> None:
+    settings = Settings(
+        app_env="dev",
+        data_dir=tmp_path,
+        public_url="http://testserver",
+        futu_api_key="",
+        massive_api_key="",
+        tiingo_api_token="mock-token",
+    )
+    app = create_app(settings)
+    factory = app.state.sessions
+
+    def sender(
+        method: str, url: str, headers: Mapping[str, str], body: bytes | None
+    ) -> HttpResult:
+        del method, url, headers, body
+        return HttpResult(200, {}, {})
+
+    composite = CompositeQuoteClient(factory, settings, tiingo_sender=sender)
+    now = utcnow()
+    with session_scope(factory) as session:
+        session.add(Worker(id="worker-1", started_at=now, heartbeat_at=now))
+    requests = QuoteRequests()
+    stop = threading.Event()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        _probe(
+            factory, "worker-1", composite, requests, stop, logged_unconfigured=[False]
+        )
+        healthy = (await client.get("/api/health")).json()
+        assert healthy["futu"] == {"status": "ok", "detail": "Tiingo 在线"}
+        with session_scope(factory) as session:
+            session.add(
+                QuotePolicy(
+                    id=1,
+                    priority="futu,massive,tiingo",
+                    futu_enabled=0,
+                    massive_enabled=0,
+                    tiingo_enabled=0,
+                    updated_at=utcnow(),
+                )
+            )
+        _probe(
+            factory, "worker-1", composite, requests, stop, logged_unconfigured=[False]
+        )
+        offline = (await client.get("/api/health")).json()
+        assert offline["futu"]["status"] == "down"
+        with session_scope(factory) as session:
+            worker = session.get(Worker, "worker-1")
+            assert worker is not None
+            assert [
+                worker.futu_status,
+                worker.massive_status,
+                worker.tiingo_status,
+            ] == [
+                "off",
+                "off",
+                "off",
+            ]
+    composite.close()
 
 
 def test_migration_0003_renames_legacy_worker_opend_columns(tmp_path: Path) -> None:

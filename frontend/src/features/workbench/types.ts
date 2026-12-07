@@ -231,3 +231,33 @@ export interface AdminFutuTestResult {
   code?: string;
   message: string;
 }
+
+export type QuoteSourceName = "futu" | "massive" | "tiingo";
+
+export interface AdminTokenConfig {
+  source: "database" | "env";
+  api_base: string;
+  api_key_masked: string;
+  has_api_key: boolean;
+  rate_limit: number;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+export interface AdminSourceConnection {
+  connected: boolean;
+  status: string;
+  checked_at: string | null;
+  detail: string | null;
+}
+
+export interface AdminSourcesStatus {
+  priority: QuoteSourceName[];
+  enabled: Record<QuoteSourceName, boolean>;
+  policy_source: "database" | "env";
+  updated_at: string | null;
+  updated_by: string | null;
+  connections: Record<QuoteSourceName, AdminSourceConnection>;
+  massive: AdminTokenConfig;
+  tiingo: AdminTokenConfig;
+}

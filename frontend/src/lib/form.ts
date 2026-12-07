@@ -297,7 +297,7 @@ const setupSchema = z
       ctx.addIssue({
         code: "custom",
         path: ["symbol"],
-        message: "请输入富途美股代码，例如 US.SPY。",
+        message: "请输入美股代码，例如 US.SPY。",
       });
     }
     if (input.source === "upload" && !input.uploadId) {

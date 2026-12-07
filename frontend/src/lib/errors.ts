@@ -18,7 +18,7 @@ export function describeJobError(
       };
     case "DATA_SOURCE_UNAVAILABLE":
       return {
-        title: message || "富途行情服务暂不可用",
+        title: message || "行情服务暂不可用",
         action: "稍后重试，或改用 CSV",
         canRetry: true,
       };

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from hashlib import sha256
@@ -19,6 +20,7 @@ from backtest.data.snapshot_store import load_snapshot, store_snapshot
 from backtest.data.validate import prepare_market
 from backtest.db.base import Base
 from backtest.db.coverage import CoverageStore
+from backtest.db.migrate import upgrade_database
 from backtest.db.session import make_engine
 from backtest.engine.nautilus import NautilusEngine
 from backtest.engine.reference import ReferenceEngine
@@ -590,6 +592,115 @@ def test_cache_rebuilds_when_only_database_is_restored(tmp_path: Path) -> None:
             )
             assert [bar.trading_date for bar in bars] == [day]
             assert client.calls == expected_calls
+
+
+def test_cache_refills_an_incomplete_intraday_session(tmp_path: Path) -> None:
+    day = date(2024, 1, 2)
+    rows = {day: _intraday_rows(day, drop={"09:35"})}
+    client = TableClient(rows)
+    engine = make_engine(f"sqlite:///{tmp_path / 'app.db'}")
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine).begin() as session:
+        store = CoverageStore(session)
+
+        def load() -> tuple[Bar, ...]:
+            return load_bars(
+                root=tmp_path,
+                store=store,
+                history_rows=client.history_rows,
+                symbol="US.SPY",
+                period="5m",
+                adjustment="none",
+                start=day,
+                end=day,
+                now=datetime(2024, 1, 18, 18, tzinfo=ET),
+                time_semantics="bar_start",
+                namespace="policy-a",
+            )
+
+        assert len(load()) == 77
+        rows[day] = _intraday_rows(day)[:1]
+        recovered = load()
+        assert tuple(bar.time_label for bar in recovered) == expected_labels(day, "5m")
+        assert load() == recovered
+        assert client.calls == [(day, day), (day, day)]
+
+
+def test_cache_does_not_share_coverage_between_source_policies(tmp_path: Path) -> None:
+    day = date(2024, 1, 2)
+    first = TableClient({day: _daily_rows([day])})
+    second = TableClient({})
+    engine = make_engine(f"sqlite:///{tmp_path / 'app.db'}")
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine).begin() as session:
+        store = CoverageStore(session)
+
+        def load(client: TableClient, namespace: str) -> tuple[Bar, ...]:
+            return load_bars(
+                root=tmp_path,
+                store=store,
+                history_rows=client.history_rows,
+                symbol="US.SPY",
+                period="1d",
+                adjustment="none",
+                start=day,
+                end=day,
+                now=datetime(2024, 1, 18, 18, tzinfo=ET),
+                time_semantics="bar_start",
+                namespace=namespace,
+            )
+
+        previous = load(first, "policy-a")
+        assert len(previous) == 1
+        assert load(second, "policy-b") == ()
+        first.rows.clear()
+        assert load(first, "policy-a") == previous
+        assert first.calls == [(day, day)]
+        second.rows[day] = _daily_rows([day], 101)
+        assert load(second, "policy-b")[0].close == 101
+        assert load(first, "policy-a")[0].close == 100
+
+
+def test_cache_namespace_migration_keeps_legacy_futu_coverage(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY);
+            INSERT INTO alembic_version VALUES ('0005_quote_sources');
+            CREATE TABLE coverage_segments (
+                symbol VARCHAR NOT NULL,
+                period VARCHAR NOT NULL,
+                adjustment VARCHAR NOT NULL,
+                generation INTEGER NOT NULL,
+                start_date DATE NOT NULL,
+                end_date DATE NOT NULL,
+                fetched_at DATETIME NOT NULL,
+                PRIMARY KEY (symbol, period, adjustment, generation, start_date)
+            );
+            INSERT INTO coverage_segments VALUES (
+                'US.SPY', '1d', 'none', 2, '2024-01-02', '2024-01-03', '2024-01-04'
+            );
+            """
+        )
+    url = f"sqlite:///{path}"
+    upgrade_database(url)
+    engine = make_engine(url)
+    with sessionmaker(bind=engine).begin() as session:
+        store = CoverageStore(session)
+        span = (date(2024, 1, 2), date(2024, 1, 3))
+        assert store.generation("US.SPY", "1d", "none") == 2
+        assert store.ranges("US.SPY", "1d", "none", 2) == [span]
+        assert store.generation("US.SPY", "1d", "none", namespace="policy-b") == 0
+        store.replace(
+            "US.SPY",
+            "1d",
+            "none",
+            2,
+            [span],
+            datetime(2024, 1, 4),
+            namespace="policy-b",
+        )
 
 
 def test_snapshot_hash_keeps_warmup_separate_and_rerun_matches(

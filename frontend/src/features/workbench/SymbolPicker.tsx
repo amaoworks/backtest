@@ -71,7 +71,7 @@ export function SymbolPicker({
         `${info.name}（${info.stock_type}${info.listing_date ? ` · 上市 ${info.listing_date}` : ""}）`,
       );
     } catch (err) {
-      setSymbolNote(err instanceof Error ? err.message : "暂无法校验富途代码");
+      setSymbolNote(err instanceof Error ? err.message : "暂无法校验代码");
     }
   }
 

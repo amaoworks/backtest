@@ -50,11 +50,14 @@ def serve_dev_api() -> int:
     with server.config.bind_socket() as listener:
         # Importing the app prepares the database before the worker starts.
         from backtest.api.main import app
-        from backtest.data.futu_config import ManagedFutuClient
+        from backtest.data.quote_config import CompositeQuoteClient
         from backtest.jobs.worker import serve
 
         settings = app.state.settings
-        client = ManagedFutuClient(app.state.sessions, settings)
+        client = app.state.quote_client
+        if not isinstance(client, CompositeQuoteClient):
+            client = CompositeQuoteClient(app.state.sessions, settings)
+            app.state.quote_client = client
         stop = threading.Event()
         failed = threading.Event()
 

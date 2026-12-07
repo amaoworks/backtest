@@ -811,10 +811,10 @@ export function Workbench() {
             <div className="sys-badges" aria-label="系统状态">
               <span
                 className={`sys-badge ${futuOk ? "ok" : "warn"}`}
-                title={healthData.futu.detail ?? "富途行情已连接"}
+                title={healthData.futu.detail ?? "在线行情已连接"}
               >
                 <i className="dot" />
-                富途 {futuOk ? "在线" : "离线"}
+                行情 {futuOk ? "在线" : "离线"}
               </span>
               <span
                 className={`sys-badge ${workerOk ? "ok" : "warn"}`}
@@ -835,7 +835,7 @@ export function Workbench() {
               className="btn-small"
               onClick={() => setFutuModalOpen(true)}
             >
-              富途配置
+              行情源
             </button>
           ) : null}
           <button
@@ -1000,8 +1000,8 @@ export function Workbench() {
                     <span className="eyebrow">BACKTEST TERMINAL</span>
                     <h1>选择行情与策略，即刻在 K 线上验证买卖信号</h1>
                     <p className="muted">
-                      支持富途美股 / ETF 历史行情与本地 CSV 导入。内置{" "}
-                      {catalog.length || 8}{" "}
+                      支持富途、Massive、Tiingo 的美股 / ETF 历史行情与本地 CSV
+                      导入。内置 {catalog.length || 8}{" "}
                       种策略模型与无代码规则构建器，双引擎逐根撮合并在主图直接标注每一笔成交。
                     </p>
 

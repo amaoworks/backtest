@@ -10,9 +10,12 @@ class CoverageStore:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def generation(self, symbol: str, period: str, adjustment: str) -> int:
+    def generation(
+        self, symbol: str, period: str, adjustment: str, *, namespace: str = "futu"
+    ) -> int:
         values = self.session.scalars(
             select(CoverageSegment.generation).where(
+                CoverageSegment.namespace == namespace,
                 CoverageSegment.symbol == symbol,
                 CoverageSegment.period == period,
                 CoverageSegment.adjustment == adjustment,
@@ -21,11 +24,18 @@ class CoverageStore:
         return max(values, default=0)
 
     def ranges(
-        self, symbol: str, period: str, adjustment: str, generation: int
+        self,
+        symbol: str,
+        period: str,
+        adjustment: str,
+        generation: int,
+        *,
+        namespace: str = "futu",
     ) -> list[tuple[date, date]]:
         rows = self.session.scalars(
             select(CoverageSegment)
             .where(
+                CoverageSegment.namespace == namespace,
                 CoverageSegment.symbol == symbol,
                 CoverageSegment.period == period,
                 CoverageSegment.adjustment == adjustment,
@@ -43,9 +53,12 @@ class CoverageStore:
         generation: int,
         ranges: list[tuple[date, date]],
         fetched_at: datetime,
+        *,
+        namespace: str = "futu",
     ) -> None:
         self.session.execute(
             delete(CoverageSegment).where(
+                CoverageSegment.namespace == namespace,
                 CoverageSegment.symbol == symbol,
                 CoverageSegment.period == period,
                 CoverageSegment.adjustment == adjustment,
@@ -55,6 +68,7 @@ class CoverageStore:
         for start, end in ranges:
             self.session.add(
                 CoverageSegment(
+                    namespace=namespace,
                     symbol=symbol,
                     period=period,
                     adjustment=adjustment,

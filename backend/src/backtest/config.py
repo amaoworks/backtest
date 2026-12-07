@@ -26,6 +26,13 @@ class Settings(BaseSettings):
     futu_api_sign_alg: Literal["Ed25519", "RSA-SHA256"] = "Ed25519"
     futu_rate_limit_per_30s: int = 40
     futu_time_key_semantics: Literal["bar_start", "bar_end"] = "bar_start"
+    massive_api_base: str = "https://api.massive.com"
+    massive_api_key: str = Field(default="", repr=False)
+    massive_rate_limit_per_minute: int = 5
+    tiingo_api_base: str = "https://api.tiingo.com"
+    tiingo_api_token: str = Field(default="", repr=False)
+    tiingo_rate_limit_per_hour: int = 50
+    quote_source_priority: str = "futu,massive,tiingo"
     job_timeout_seconds: int = 600
     max_active_jobs_per_user: int = 3
     max_queued_jobs: int = 20
@@ -33,7 +40,7 @@ class Settings(BaseSettings):
     max_range_5m_days: int = 366
     max_range_1d_days: int = 7300
     database_url: str = ""
-    app_version: str = "0.2.1"
+    app_version: str = "0.2.2"
 
     def sqlite_url(self) -> str:
         if self.database_url:

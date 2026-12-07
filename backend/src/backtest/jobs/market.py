@@ -166,7 +166,15 @@ def _futu_bars(
             client, "time_semantics", settings.futu_time_key_semantics
         ),
         before_fetch=before_fetch,
+        namespace=_cache_namespace(client),
     )
+
+
+def _cache_namespace(client: HistoryClient) -> str:
+    namespace = getattr(client, "cache_namespace", "futu")
+    if isinstance(namespace, str) and namespace:
+        return namespace
+    return "futu"
 
 
 def _warmup_start(config: RunConfig, period: str, start: date) -> date:

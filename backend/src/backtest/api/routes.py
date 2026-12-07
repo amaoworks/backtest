@@ -39,16 +39,28 @@ from backtest.data.futu_config import (
     public_futu_config,
     validate_private_key_pem,
 )
+from backtest.data.massive_client import MassiveQuoteClient
 from backtest.data.parquet_io import write_bars
+from backtest.data.quote_config import (
+    load_massive_config,
+    load_quote_policy,
+    load_tiingo_config,
+    public_policy,
+    public_token_config,
+)
 from backtest.data.snapshot import Adjustment, Snapshot
 from backtest.data.symbols import CATALOG_BY_CODE, normalize_us_symbol, search_catalog
+from backtest.data.tiingo_client import TiingoQuoteClient
 from backtest.db.models import (
     AuditLog,
     CoverageSegment,
     FutuSetting,
     Job,
+    MassiveSetting,
+    QuotePolicy,
     ResultRecord,
     SavedStrategy,
+    TiingoSetting,
     Upload,
     User,
     UserSymbol,
@@ -143,6 +155,47 @@ class AdminFutuTestIn(BaseModel):
     clear_private_key: bool = False
     sign_alg: Literal["Ed25519", "RSA-SHA256"] | None = None
     rate_limit_per_30s: Annotated[int | None, Field(ge=1, le=100)] = None
+
+
+class AdminMassiveConfigIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_base: Annotated[str, Field(min_length=1, max_length=256)] = (
+        "https://api.massive.com"
+    )
+    api_key: Annotated[str | None, Field(max_length=256)] = None
+    clear_api_key: bool = False
+    rate_limit_per_minute: Annotated[int, Field(ge=1, le=300)] = 5
+
+
+class AdminTiingoConfigIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_base: Annotated[str, Field(min_length=1, max_length=256)] = (
+        "https://api.tiingo.com"
+    )
+    api_key: Annotated[str | None, Field(max_length=256)] = None
+    clear_api_key: bool = False
+    rate_limit_per_hour: Annotated[int, Field(ge=1, le=20_000)] = 50
+
+
+class AdminTokenTestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_base: Annotated[str | None, Field(max_length=256)] = None
+    api_key: Annotated[str | None, Field(max_length=256)] = None
+    clear_api_key: bool = False
+    rate_limit: Annotated[int | None, Field(ge=1, le=20_000)] = None
+
+
+class AdminQuotePolicyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    priority: Annotated[
+        list[Literal["futu", "massive", "tiingo"]],
+        Field(min_length=3, max_length=3),
+    ]
+    enabled: dict[Literal["futu", "massive", "tiingo"], bool]
 
 
 def _factory(request: Request) -> sessionmaker[Session]:
@@ -557,15 +610,21 @@ def delete_saved_strategy(preset_id: str, request: Request) -> dict[str, bool]:
     return {"deleted": True}
 
 
-def _futu_online(session: Session) -> bool:
+def _quote_online(session: Session) -> bool:
     worker = session.scalar(
         select(Worker).order_by(Worker.heartbeat_at.desc()).limit(1)
     )
-    return bool(
-        worker is not None
-        and worker.futu_status == "ok"
-        and worker.futu_checked_at is not None
-        and utcnow() - worker.futu_checked_at <= FUTU_HEALTH
+    if worker is None:
+        return False
+    now = utcnow()
+    checks = (
+        (worker.futu_status, worker.futu_checked_at),
+        (worker.massive_status, worker.massive_checked_at),
+        (worker.tiingo_status, worker.tiingo_checked_at),
+    )
+    return any(
+        status == "ok" and checked is not None and now - checked <= FUTU_HEALTH
+        for status, checked in checks
     )
 
 
@@ -703,7 +762,7 @@ def import_watchlist(body: WatchlistImportIn, request: Request) -> dict[str, obj
                 select(UserSymbol).where(UserSymbol.owner_id == user.id)
             ).all()
         }
-        futu_ok = _futu_online(session)
+        futu_ok = _quote_online(session)
         now = utcnow()
         for code in normalized_codes:
             if code in existing:
@@ -721,7 +780,7 @@ def import_watchlist(body: WatchlistImportIn, request: Request) -> dict[str, obj
                     listing_date = info.listing_date
                 except DataError:
                     logger.info(
-                        "Watchlist import fallback for %s (Futu lookup failed)", code
+                        "Watchlist import fallback for %s (quote lookup failed)", code
                     )
             session.add(
                 UserSymbol(
@@ -1819,6 +1878,377 @@ def test_admin_futu_config(
     }
 
 
+def _quote_health(worker: Worker, now: datetime) -> tuple[str, str | None]:
+    legacy = worker.massive_status is None and worker.tiingo_status is None
+    if legacy:
+        if (
+            worker.futu_status == "ok"
+            and worker.futu_checked_at
+            and now - worker.futu_checked_at <= FUTU_HEALTH
+        ):
+            return "ok", None
+        if worker.futu_checked_at is None:
+            return "down", worker.futu_detail or "尚未检查富途行情"
+        return "down", worker.futu_detail or "富途行情暂不可用"
+    online: list[str] = []
+    problems: list[str] = []
+    for label, key in (("富途", "futu"), ("Massive", "massive"), ("Tiingo", "tiingo")):
+        status = getattr(worker, f"{key}_status")
+        checked = getattr(worker, f"{key}_checked_at")
+        detail = getattr(worker, f"{key}_detail")
+        fresh = status == "ok" and checked is not None and now - checked <= FUTU_HEALTH
+        if fresh:
+            online.append(label)
+        elif status in (None, "off"):
+            continue
+        else:
+            text = detail if isinstance(detail, str) and detail else "暂不可用"
+            problems.append(f"{label}：{text}")
+    if online:
+        return "ok", "、".join(online) + " 在线"
+    return "down", "；".join(problems) or worker.futu_detail or "行情暂不可用"
+
+
+def _source_connection(worker: Worker | None, name: str) -> dict[str, object]:
+    if worker is None:
+        return {
+            "connected": False,
+            "status": "unknown",
+            "checked_at": None,
+            "detail": "没有 worker 心跳",
+        }
+    status = getattr(worker, f"{name}_status")
+    checked = getattr(worker, f"{name}_checked_at")
+    detail = getattr(worker, f"{name}_detail")
+    now = utcnow()
+    fresh = status == "ok" and checked is not None and now - checked <= FUTU_HEALTH
+    return {
+        "connected": fresh,
+        "status": status or "unknown",
+        "checked_at": isoformat(checked) if isinstance(checked, datetime) else None,
+        "detail": None if fresh else (detail if isinstance(detail, str) else None),
+    }
+
+
+def _sources_payload(session: Session, settings: Settings) -> dict[str, object]:
+    worker = session.scalar(
+        select(Worker).order_by(Worker.heartbeat_at.desc()).limit(1)
+    )
+    policy = load_quote_policy(session, settings)
+    massive = load_massive_config(session, settings)
+    tiingo = load_tiingo_config(session, settings)
+    public = public_policy(policy)
+    return {
+        "priority": public["priority"],
+        "enabled": public["enabled"],
+        "policy_source": policy.source,
+        "updated_at": public["updated_at"],
+        "updated_by": public["updated_by"],
+        "connections": {
+            "futu": _source_connection(worker, "futu"),
+            "massive": _source_connection(worker, "massive"),
+            "tiingo": _source_connection(worker, "tiingo"),
+        },
+        "massive": public_token_config(massive),
+        "tiingo": public_token_config(tiingo),
+    }
+
+
+def _save_token_row(
+    session: Session,
+    *,
+    row: MassiveSetting | TiingoSetting | None,
+    name: Literal["massive", "tiingo"],
+    api_base: str,
+    api_key: str,
+    rate_limit: int,
+    actor: str,
+    now: datetime,
+) -> None:
+    if row is None:
+        if name == "massive":
+            session.add(
+                MassiveSetting(
+                    id=1,
+                    api_base=api_base,
+                    api_key=api_key,
+                    rate_limit_per_minute=rate_limit,
+                    version=1,
+                    updated_by=actor,
+                    updated_at=now,
+                )
+            )
+        else:
+            session.add(
+                TiingoSetting(
+                    id=1,
+                    api_base=api_base,
+                    api_token=api_key,
+                    rate_limit_per_hour=rate_limit,
+                    version=1,
+                    updated_by=actor,
+                    updated_at=now,
+                )
+            )
+        return
+    row.api_base = api_base
+    row.version += 1
+    row.updated_by = actor
+    row.updated_at = now
+    if isinstance(row, MassiveSetting):
+        row.api_key = api_key
+        row.rate_limit_per_minute = rate_limit
+    else:
+        row.api_token = api_key
+        row.rate_limit_per_hour = rate_limit
+
+
+@router.get("/api/admin/sources", operation_id="adminSources")
+def admin_sources(request: Request) -> dict[str, object]:
+    _require_admin(request)
+    settings = _settings(request)
+    with session_scope(_factory(request)) as session:
+        return _sources_payload(session, settings)
+
+
+@router.put("/api/admin/sources/policy", operation_id="updateAdminQuotePolicy")
+def update_admin_quote_policy(
+    body: AdminQuotePolicyIn, request: Request
+) -> dict[str, object]:
+    user = _require_admin(request)
+    settings = _settings(request)
+    if set(body.priority) != {"futu", "massive", "tiingo"}:
+        raise ApiError(
+            422, "VALIDATION_ERROR", "行情源顺序必须包含富途、Massive 和 Tiingo。"
+        )
+    missing = [
+        name for name in ("futu", "massive", "tiingo") if name not in body.enabled
+    ]
+    if missing:
+        raise ApiError(422, "VALIDATION_ERROR", "请为每个行情源设置是否参与复合。")
+    with session_scope(_factory(request)) as session:
+        row = session.get(QuotePolicy, 1)
+        now = utcnow()
+        actor = user.username or user.display_name or user.id
+        priority = ",".join(body.priority)
+        if row is None:
+            row = QuotePolicy(
+                id=1,
+                priority=priority,
+                futu_enabled=int(body.enabled["futu"]),
+                massive_enabled=int(body.enabled["massive"]),
+                tiingo_enabled=int(body.enabled["tiingo"]),
+                version=1,
+                updated_by=actor,
+                updated_at=now,
+            )
+            session.add(row)
+        else:
+            row.priority = priority
+            row.futu_enabled = int(body.enabled["futu"])
+            row.massive_enabled = int(body.enabled["massive"])
+            row.tiingo_enabled = int(body.enabled["tiingo"])
+            row.version += 1
+            row.updated_by = actor
+            row.updated_at = now
+        session.flush()
+        audit(
+            session,
+            user.id,
+            "quote_policy_update",
+            "quote_policy",
+            {"priority": body.priority, "enabled": body.enabled},
+            _client_ip(request),
+        )
+        return _sources_payload(session, settings)
+
+
+@router.put("/api/admin/sources/massive", operation_id="updateAdminMassiveConfig")
+def update_admin_massive_config(
+    body: AdminMassiveConfigIn, request: Request
+) -> dict[str, object]:
+    return _update_token_source(
+        request,
+        "massive",
+        body.api_base,
+        body.api_key,
+        body.clear_api_key,
+        body.rate_limit_per_minute,
+    )
+
+
+@router.delete("/api/admin/sources/massive", operation_id="resetAdminMassiveConfig")
+def reset_admin_massive_config(request: Request) -> dict[str, object]:
+    return _reset_token_source(request, "massive")
+
+
+@router.post("/api/admin/sources/massive/test", operation_id="testAdminMassiveConfig")
+def test_admin_massive_config(
+    request: Request, body: AdminTokenTestIn | None = None
+) -> dict[str, object]:
+    return _test_token_source(request, "massive", body or AdminTokenTestIn())
+
+
+@router.put("/api/admin/sources/tiingo", operation_id="updateAdminTiingoConfig")
+def update_admin_tiingo_config(
+    body: AdminTiingoConfigIn, request: Request
+) -> dict[str, object]:
+    return _update_token_source(
+        request,
+        "tiingo",
+        body.api_base,
+        body.api_key,
+        body.clear_api_key,
+        body.rate_limit_per_hour,
+    )
+
+
+@router.delete("/api/admin/sources/tiingo", operation_id="resetAdminTiingoConfig")
+def reset_admin_tiingo_config(request: Request) -> dict[str, object]:
+    return _reset_token_source(request, "tiingo")
+
+
+@router.post("/api/admin/sources/tiingo/test", operation_id="testAdminTiingoConfig")
+def test_admin_tiingo_config(
+    request: Request, body: AdminTokenTestIn | None = None
+) -> dict[str, object]:
+    return _test_token_source(request, "tiingo", body or AdminTokenTestIn())
+
+
+def _update_token_source(
+    request: Request,
+    name: Literal["massive", "tiingo"],
+    api_base_raw: str,
+    api_key: str | None,
+    clear_api_key: bool,
+    rate_limit: int,
+) -> dict[str, object]:
+    user = _require_admin(request)
+    settings = _settings(request)
+    try:
+        api_base = normalize_api_base(api_base_raw)
+    except DataError as error:
+        raise ApiError(422, error.code, str(error), {"field": "api_base"}) from error
+    with session_scope(_factory(request)) as session:
+        current = (
+            load_massive_config(session, settings)
+            if name == "massive"
+            else load_tiingo_config(session, settings)
+        )
+        if clear_api_key:
+            key = ""
+        elif api_key is not None and api_key.strip():
+            key = api_key.strip()
+        else:
+            key = current.api_key
+        row = session.get(MassiveSetting if name == "massive" else TiingoSetting, 1)
+        actor = user.username or user.display_name or user.id
+        _save_token_row(
+            session,
+            row=row,
+            name=name,
+            api_base=api_base,
+            api_key=key,
+            rate_limit=rate_limit,
+            actor=actor,
+            now=utcnow(),
+        )
+        session.flush()
+        audit(
+            session,
+            user.id,
+            f"{name}_config_update",
+            f"{name}_settings",
+            {
+                "api_base": api_base,
+                "rate_limit": rate_limit,
+                "key_cleared": clear_api_key,
+            },
+            _client_ip(request),
+        )
+        return _sources_payload(session, settings)
+
+
+def _reset_token_source(
+    request: Request, name: Literal["massive", "tiingo"]
+) -> dict[str, object]:
+    user = _require_admin(request)
+    settings = _settings(request)
+    with session_scope(_factory(request)) as session:
+        row = session.get(MassiveSetting if name == "massive" else TiingoSetting, 1)
+        if row is not None:
+            session.delete(row)
+            session.flush()
+            audit(
+                session,
+                user.id,
+                f"{name}_config_reset",
+                f"{name}_settings",
+                None,
+                _client_ip(request),
+            )
+        return _sources_payload(session, settings)
+
+
+def _test_token_source(
+    request: Request, name: Literal["massive", "tiingo"], draft: AdminTokenTestIn
+) -> dict[str, object]:
+    _require_admin(request)
+    settings = _settings(request)
+    with session_scope(_factory(request)) as session:
+        current = (
+            load_massive_config(session, settings)
+            if name == "massive"
+            else load_tiingo_config(session, settings)
+        )
+    try:
+        api_base = (
+            normalize_api_base(draft.api_base)
+            if draft.api_base is not None and draft.api_base.strip()
+            else current.api_base
+        )
+    except DataError as error:
+        raise ApiError(422, error.code, str(error), {"field": "api_base"}) from error
+    if draft.clear_api_key:
+        api_key = ""
+    elif draft.api_key is not None and draft.api_key.strip():
+        api_key = draft.api_key.strip()
+    else:
+        api_key = current.api_key
+    rate_limit = draft.rate_limit or current.rate_limit
+    sender = getattr(request.app.state, f"{name}_test_sender", None)
+    if name == "massive":
+        client = MassiveQuoteClient(
+            api_base=api_base,
+            api_key=api_key,
+            rate_limit_per_minute=rate_limit,
+            sender=sender,
+        )
+        label = "Massive"
+    else:
+        client = TiingoQuoteClient(
+            api_base=api_base,
+            api_token=api_key,
+            rate_limit_per_hour=rate_limit,
+            sender=sender,
+        )
+        label = "Tiingo"
+    try:
+        client.quota()
+    except DataError as error:
+        return {"ok": False, "code": error.code, "message": str(error)}
+    except Exception:
+        logger.warning("%s connection test failed", label, exc_info=True)
+        return {
+            "ok": False,
+            "code": "DATA_SOURCE_UNAVAILABLE",
+            "message": f"{label} 连接测试失败。",
+        }
+    finally:
+        client.close()
+    return {"ok": True, "message": f"{label} 连接成功。"}
+
+
 def health_payload(request: Request) -> tuple[int, dict[str, object]]:
     database = "ok"
     worker_status = "down"
@@ -1838,17 +2268,7 @@ def health_payload(request: Request) -> tuple[int, dict[str, object]]:
                     worker_detail = None
                 else:
                     worker_detail = "worker 心跳超时"
-                if (
-                    worker.futu_status == "ok"
-                    and worker.futu_checked_at
-                    and now - worker.futu_checked_at <= FUTU_HEALTH
-                ):
-                    futu_status = "ok"
-                    futu_detail = None
-                elif worker.futu_checked_at is None:
-                    futu_detail = worker.futu_detail or "尚未检查富途行情"
-                else:
-                    futu_detail = worker.futu_detail or "富途行情暂不可用"
+                futu_status, futu_detail = _quote_health(worker, now)
     except Exception:
         logger.warning("Health check database query failed", exc_info=True)
         database = "down"

@@ -326,6 +326,9 @@ class ManagedFutuClient:
             return True
         return client.configured
 
+    def supports(self, period: str, adjustment: str) -> bool:
+        return period in {"1d", "5m"} and adjustment in {"none", "qfq"}
+
     @property
     def time_semantics(self) -> TimeSemantics:
         self._current()

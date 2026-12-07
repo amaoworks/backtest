@@ -263,9 +263,10 @@ test("symbol search, batch import, and saved strategies persist across reloads",
   await expect(page.getByLabel("已保存方案列表")).toHaveCount(0);
 
   // Admin can open Futu WebAPI settings modal, save overrides, and reset to env
-  await page.getByRole("button", { name: "富途配置" }).click();
-  const dialog = page.getByRole("dialog", { name: "富途 WebAPI 配置" });
+  await page.getByRole("button", { name: "行情源" }).click();
+  const dialog = page.getByRole("dialog", { name: "行情源" });
   await expect(dialog).toBeVisible();
+  await dialog.getByRole("tab", { name: "富途" }).click();
   await expect(dialog).toContainText("来源：环境变量");
   await dialog.getByLabel("富途 30 秒限频").fill("30");
   await dialog.getByLabel("富途 K 线时间语义").selectOption("bar_end");
