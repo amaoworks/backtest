@@ -1,32 +1,85 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { money, price2, shares, signedMoney, tone } from "../../lib/time";
-import type { ChartFill } from "./types";
+import { TradeScopeControl } from "./TradeScopeControl";
+import type { ChartFill, TradeScope } from "./types";
+
+type SideFilter = "ALL" | "BUY" | "SELL";
+
+export function filterTradeFills(
+  fills: ChartFill[],
+  side: SideFilter,
+  leg: string,
+): ChartFill[] {
+  return fills.filter(
+    (fill) =>
+      (side === "ALL" || fill.side === side) &&
+      (!leg || (fill.legId ?? fill.legName) === leg),
+  );
+}
 
 export function TradesTable({
   fills,
+  legFills,
+  scope,
+  onScopeChange,
   selectedOrder,
   onSelectTrade,
 }: {
   fills: ChartFill[];
+  legFills?: ChartFill[];
+  scope: TradeScope;
+  onScopeChange: (scope: TradeScope) => void;
   selectedOrder: number | null;
   onSelectTrade: (date: string, orderId: number) => void;
 }) {
-  const [sideFilter, setSideFilter] = useState<"ALL" | "BUY" | "SELL">("ALL");
-
-  const buyCount = useMemo(
-    () => fills.filter((item) => item.side === "BUY").length,
-    [fills],
+  const [sideFilter, setSideFilter] = useState<SideFilter>("ALL");
+  const [legFilter, setLegFilter] = useState("");
+  const hasLegFills = legFills !== undefined;
+  const activeScope = hasLegFills ? scope : "portfolio";
+  const source = activeScope === "legs" ? (legFills ?? []) : fills;
+  const legs = new Map<string, string>();
+  for (const item of source) {
+    const id = item.legId ?? item.legName;
+    if (id) legs.set(id, item.legName ?? id);
+  }
+  const showLegs = hasLegFills || legs.size > 0;
+  const matchingLeg = filterTradeFills(
+    source,
+    "ALL",
+    legs.has(legFilter) ? legFilter : "",
   );
-  const sellCount = fills.length - buyCount;
-
-  const visible = useMemo(() => {
-    if (sideFilter === "ALL") return fills;
-    return fills.filter((item) => item.side === sideFilter);
-  }, [fills, sideFilter]);
+  const buyCount = filterTradeFills(matchingLeg, "BUY", "").length;
+  const sellCount = matchingLeg.length - buyCount;
+  const visible = filterTradeFills(matchingLeg, sideFilter, "");
 
   return (
     <div className="trades-pane">
       <div className="pane-bar">
+        {hasLegFills && (
+          <TradeScopeControl
+            scope={activeScope}
+            onChange={onScopeChange}
+            label="成交明细来源"
+            labels={{ portfolio: "组合实际成交", legs: "分腿成交明细" }}
+          />
+        )}
+        {legs.size > 0 && (
+          <label className="trade-leg-filter">
+            策略腿
+            <select
+              aria-label="按策略腿筛选成交"
+              value={legs.has(legFilter) ? legFilter : ""}
+              onChange={(event) => setLegFilter(event.target.value)}
+            >
+              <option value="">全部腿</option>
+              {[...legs].map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="seg-group" role="group" aria-label="成交方向筛选">
           <button
             type="button"
@@ -34,7 +87,7 @@ export function TradesTable({
             aria-pressed={sideFilter === "ALL"}
             onClick={() => setSideFilter("ALL")}
           >
-            全部 ({fills.length})
+            全部 ({matchingLeg.length})
           </button>
           <button
             type="button"
@@ -69,6 +122,7 @@ export function TradesTable({
               <th>#</th>
               <th>日期时间（ET）</th>
               <th>方向</th>
+              {showLegs && <th>策略腿</th>}
               <th>成交价</th>
               <th>股数</th>
               <th>费用</th>
@@ -79,7 +133,7 @@ export function TradesTable({
           <tbody>
             {visible.length === 0 ? (
               <tr>
-                <td colSpan={8} className="muted">
+                <td colSpan={showLegs ? 9 : 8} className="muted">
                   当前回测无匹配成交记录。
                 </td>
               </tr>
@@ -104,6 +158,7 @@ export function TradesTable({
                         {isBuy ? "▲ 买入" : "▼ 卖出"}
                       </span>
                     </td>
+                    {showLegs && <td>{item.legName ?? item.legId ?? "—"}</td>}
                     <td className="num">{price2(item.price)}</td>
                     <td className="num">{shares(item.quantity)}</td>
                     <td className="num muted">

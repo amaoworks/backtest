@@ -15,7 +15,6 @@ from backtest.engine.base import (
     Side,
 )
 from backtest.results.metrics import Summary, calculate_metrics
-from backtest.strategies.registry import strategies
 from backtest.strategies.schemas import STRATEGY_NAMES, Period, RunConfig
 
 
@@ -41,6 +40,8 @@ class ResultEvent(TypedDict):
     orderId: int
     fee: NotRequired[float]
     realizedPnl: NotRequired[float]
+    legId: NotRequired[str]
+    legName: NotRequired[str]
     reasonCode: ReasonCode
     reason: str
 
@@ -49,6 +50,7 @@ class ResultDay(TypedDict):
     date: str
     bars: list[ResultBar]
     events: list[ResultEvent]
+    legEvents: NotRequired[list[ResultEvent]]
 
 
 class EngineMetadata(TypedDict):
@@ -132,11 +134,15 @@ def serialize_event(event: Event, close_time: str) -> ResultEvent:
         result["fee"] = event.fee
     if event.realized_pnl is not None:
         result["realizedPnl"] = event.realized_pnl
+    if event.leg_id is not None:
+        result["legId"] = event.leg_id
+    if event.leg_name is not None:
+        result["legName"] = event.leg_name
     return result
 
 
 def serialize_day(day: DayResult) -> ResultDay:
-    return {
+    result: ResultDay = {
         "date": day.date.isoformat(),
         "bars": [serialize_bar(state) for state in day.bars],
         "events": [
@@ -144,6 +150,12 @@ def serialize_day(day: DayResult) -> ResultDay:
             for event in day.events
         ],
     }
+    if day.leg_events:
+        result["legEvents"] = [
+            serialize_event(event, day.bars[event.bar_index].bar.close_time_et())
+            for event in day.leg_events
+        ]
+    return result
 
 
 def data_config(snapshot: Snapshot) -> dict[str, str]:
@@ -168,8 +180,12 @@ def build_result(
     market = tuple(state.bar for day in raw.days for state in day.bars)
     warmup = tuple(bar for bar in snapshot.bars if bar.trading_date < config.start)
     market_hash = snapshot.content_hash(market)
-    same_base = strategies()[config.strategy.id].benchmark_shares is not None
-    benchmark = raw.benchmark.position if same_base else "hold"
+    benchmark = raw.benchmark.position if raw.benchmark.same_base else "hold"
+    label_a = "A · 买入持有"
+    if raw.benchmark.same_base:
+        label_a = (
+            "A · 持有相同空头底仓" if raw.benchmark.position < 0 else "A · 持有相同底仓"
+        )
     result_config: dict[str, object] = config.model_dump(mode="json", exclude_none=True)
     result_config["data"] = data_config(snapshot)
     source = {"futu": "富途", "upload": "上传行情", "prototype": "合成样本"}[
@@ -180,7 +196,7 @@ def build_result(
     return {
         "schemaVersion": 1,
         "source": f"{source} · {snapshot.symbol} · {period} · {adjustment[snapshot.adjustment]}",
-        "labelA": "A · 持有相同底仓" if same_base else "A · 买入持有",
+        "labelA": label_a,
         "labelB": f"B · {STRATEGY_NAMES[config.strategy.id]}",
         "timeZone": ET.key,
         "granularity": "daily" if snapshot.period == "1d" else "intraday",

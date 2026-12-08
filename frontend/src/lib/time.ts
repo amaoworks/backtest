@@ -58,6 +58,11 @@ export function shares(value: number): string {
   return Math.round(value).toLocaleString("en-US");
 }
 
+export function positionLabel(quantity: number): string {
+  if (quantity === 0) return "空仓";
+  return `${quantity < 0 ? "空头" : "多头"} ${shares(Math.abs(quantity))} 股`;
+}
+
 export function price2(value: number): string {
   return `$${value.toLocaleString("en-US", {
     minimumFractionDigits: 2,

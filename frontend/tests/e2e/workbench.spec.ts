@@ -414,3 +414,94 @@ test("strategy studio, new strategies, and rule builder run & reload as presets"
   await page.getByRole("button", { name: "删除方案 收盘阈值规则" }).click();
   await expect(saved).toHaveCount(0);
 });
+
+test("composite editor runs short sleeves and switches trade and review attribution", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "使用 YPASS 登录" }).click();
+  await page.getByLabel("数据源").selectOption("upload");
+  const uploading = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/uploads",
+  );
+  await page.getByLabel("上传 CSV").setInputFiles("public/sample-daily.csv");
+  expect((await uploading).ok()).toBe(true);
+  await expect(page.getByRole("status").first()).toContainText("已上传行情");
+  await page.getByLabel("开始").fill("2024-01-02");
+  await page.getByLabel("结束").fill("2024-01-05");
+
+  await page.getByRole("button", { name: /^策略工坊/ }).click();
+  await page
+    .getByRole("listbox", { name: "内置策略目录" })
+    .getByRole("option", { name: /复合策略/ })
+    .click();
+  await expect(page.getByText("多腿组合 · 支持做空")).toBeVisible();
+  const editor = page.getByRole("group", { name: "复合策略编辑器" });
+  await editor.getByRole("button", { name: "做空底仓 + 逢高加空反 T" }).click();
+  await expect(
+    editor
+      .getByRole("group", { name: "逢高加空反 T", exact: true })
+      .getByLabel("多空方向"),
+  ).toHaveValue("short");
+  await editor
+    .getByRole("button", { name: "做空底仓 + 上涨顺势做 T（减空）" })
+    .click();
+  const tLeg = editor.getByRole("group", { name: "上涨端做多 T", exact: true });
+  await tLeg.getByLabel("入场偏移（bps）").fill("80");
+  await tLeg.getByLabel("尾盘平仓（仅 5 分钟）").check();
+  const run = page.getByRole("button", { name: "运行回测并查看图表" });
+  await expect(editor.getByRole("alert")).toContainText(
+    "日线做 T 无法开启尾盘平仓",
+  );
+  await expect(run).toBeDisabled();
+  await tLeg.getByLabel("尾盘平仓（仅 5 分钟）").uncheck();
+
+  await editor.getByRole("button", { name: "添加策略腿" }).click();
+  const extra = editor.getByRole("group", { name: "增强腿 1", exact: true });
+  await extra.getByLabel("腿 ID").fill("base_short");
+  await expect(editor.getByRole("alert")).toContainText("腿 ID 不能重复");
+  await extra.getByLabel("腿 ID").fill("opening_hedge");
+  await extra.getByLabel("固定股数", { exact: true }).fill("20");
+  await extra.getByLabel("腿名称").fill("开盘对冲腿");
+  await expect(editor.getByRole("alert")).toHaveCount(0);
+  await page.screenshot({
+    path: "test-results/04-composite-editor.png",
+    fullPage: true,
+  });
+
+  await run.click();
+  await expect(page.getByTestId("open-position")).toHaveText("空头 80 股", {
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("chart-position")).toHaveText("空头 80 股");
+  const attribution = page.getByRole("table", { name: "分腿收益归因" });
+  await expect(
+    attribution.getByRole("row", { name: /做空底仓/ }),
+  ).toContainText("空头 100 股");
+  await expect(
+    attribution.getByRole("row", { name: /开盘对冲腿/ }),
+  ).toContainText("多头 20 股");
+
+  const list = page.getByLabel("全部成交明细");
+  await expect(
+    page.getByRole("button", { name: "组合实际成交" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(list).not.toContainText("开盘对冲腿");
+  await page.getByRole("button", { name: "分腿成交明细" }).click();
+  await page.getByLabel("按策略腿筛选成交").selectOption("opening_hedge");
+  await expect(list.locator("tbody tr")).toHaveCount(1);
+  await expect(list.locator("tbody tr")).toContainText("开盘对冲腿");
+  await list.locator("tbody tr").click();
+
+  await page.getByRole("tab", { name: "逐日复盘与回放" }).click();
+  await expect(page.getByRole("button", { name: "分腿事件" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByTestId("fill-detail")).toContainText("开盘对冲腿");
+  await expect(page.getByTestId("fill-detail")).toContainText("空头 80 股");
+  await page.getByRole("button", { name: "组合事件" }).click();
+  await expect(page.getByLabel("订单事件表")).not.toContainText("开盘对冲腿");
+});

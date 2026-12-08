@@ -123,6 +123,9 @@ export function StrategyStudio({
                   {activeStrategy.editor === "rule_builder" ? (
                     <span className="tag tag-accent">可视化无代码规则</span>
                   ) : null}
+                  {activeStrategy.editor === "composite" ? (
+                    <span className="tag tag-accent">多腿组合 · 支持做空</span>
+                  ) : null}
                 </div>
                 <p className="subline">{activeStrategy.description}</p>
               </div>
@@ -143,8 +146,7 @@ export function StrategyStudio({
             </div>
 
             <div className="studio-body">
-              {activeStrategy.params.length === 0 &&
-              activeStrategy.editor !== "rule_builder" ? (
+              {activeStrategy.params.length === 0 && !activeStrategy.editor ? (
                 <div className="empty-inline">
                   <p className="muted">
                     该策略无需额外参数。将在回测区间第一根 K
@@ -153,6 +155,8 @@ export function StrategyStudio({
                 </div>
               ) : (
                 <StrategyParameters
+                  catalog={strategies}
+                  period={period}
                   definition={activeStrategy}
                   params={strategyParams(form, activeStrategy)}
                   onChange={(params) =>

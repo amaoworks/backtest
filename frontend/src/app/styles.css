@@ -1761,6 +1761,7 @@ tbody tr.future {
 .studio-title-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 4px;
 }
@@ -2167,4 +2168,148 @@ tbody tr.future {
   .chart-overview {
     height: 340px;
   }
+}
+
+/* Composite strategy */
+.composite-editor,
+.composite-leg-list {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.composite-templates,
+.composite-leg-toolbar,
+.composite-leg-status,
+.composite-add {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.composite-templates {
+  padding: 9px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.composite-templates button {
+  text-align: left;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.composite-leg,
+.composite-settings {
+  min-width: 0;
+  margin: 0;
+  padding: 9px 11px 11px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.composite-leg > legend,
+.composite-settings > legend {
+  max-width: 100%;
+  padding: 0 5px;
+  color: var(--text-bright);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.composite-leg-status {
+  margin-right: auto;
+}
+
+.composite-short {
+  background: var(--bear-soft);
+  color: var(--bear);
+}
+
+.composite-leg-toolbar {
+  margin-bottom: 9px;
+}
+
+.composite-toggle {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.composite-toggle input {
+  appearance: auto;
+  accent-color: var(--accent);
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+
+.composite-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  align-items: end;
+  gap: 8px;
+}
+
+.composite-wide .composite-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 174px), 1fr));
+}
+
+.composite-fields .field {
+  min-width: 0;
+}
+
+.composite-leg-parameters {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+
+.composite-leg-parameters .rule-risk-grid {
+  grid-template-columns: 1fr;
+}
+
+.composite-leg .field-error,
+.composite-editor > .field-error {
+  margin: 0;
+}
+
+.leg-attribution {
+  max-height: 230px;
+  border-top: 1px solid var(--line);
+}
+
+.leg-attribution caption {
+  padding: 8px 10px 4px;
+  text-align: left;
+  color: var(--text-bright);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.leg-attribution tbody tr {
+  cursor: default;
+}
+
+.leg-attribution th[scope="row"] {
+  color: var(--text-bright);
+}
+
+.trade-leg-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.trade-leg-filter select {
+  max-width: 220px;
 }

@@ -8,7 +8,7 @@ from pydantic import ConfigDict, Field, field_validator, model_validator
 from backtest.data.snapshot import Bar
 from backtest.engine.base import BenchmarkInfo, RunWindow, Side, Simulation
 from backtest.engine.execution import Ledger
-from backtest.engine.rules import Sizing, all_bars, simulate_signals
+from backtest.engine.rules import Signal, Sizing, all_bars, simulate_signals
 from backtest.strategies.bollinger import BandDeviations
 from backtest.strategies.indicators import (
     Series,
@@ -302,9 +302,7 @@ def evaluate_group(
     return all(outcomes) if group.op == "and" else any(outcomes)
 
 
-def simulate(
-    window: RunWindow, ledger: Ledger, benchmark: BenchmarkInfo, params: RuleParameters
-) -> Simulation:
+def build_signal(window: RunWindow, params: RuleParameters) -> Signal:
     bars = all_bars(window)
     closes = tuple(bar.close for bar in bars)
     referenced = {name for name, _ in references(params)}
@@ -320,6 +318,13 @@ def simulate(
             return "SELL" if holding else "BUY"
         return None
 
+    return signal
+
+
+def simulate(
+    window: RunWindow, ledger: Ledger, benchmark: BenchmarkInfo, params: RuleParameters
+) -> Simulation:
+    signal = build_signal(window, params)
     sizing = (
         Sizing(cash_pct=params.sizing.value)
         if isinstance(params.sizing, CashSizing)

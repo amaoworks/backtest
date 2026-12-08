@@ -1,7 +1,7 @@
 from dataclasses import dataclass
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
-from backtest.engine.base import DayResult
+from backtest.engine.base import DayResult, Direction, LegRole
 
 
 class FillLocation(TypedDict):
@@ -12,6 +12,21 @@ class FillLocation(TypedDict):
 class OpenPosition(TypedDict):
     quantity: int
     unrealizedPnl: float
+
+
+class LegSummary(TypedDict):
+    id: str
+    name: str
+    role: LegRole
+    direction: Direction
+    netPnl: float
+    realizedPnl: float
+    unrealizedPnl: float
+    totalFees: float
+    fills: int
+    closed: int
+    wins: int
+    openPosition: OpenPosition
 
 
 class Summary(TypedDict):
@@ -32,6 +47,7 @@ class Summary(TypedDict):
     realizedPnl: float
     worstDay: str
     lastFill: FillLocation | None
+    legs: NotRequired[list[LegSummary]]
 
 
 class OverviewDay(TypedDict):
@@ -105,6 +121,8 @@ def calculate_metrics(
         previous_pnl, previous_delta = last.pnl_b, delta
 
     final = days[-1].bars[-1]
+    fees += final.borrow_fees
+    realized -= final.borrow_fees
     summary: Summary = {
         "netPnl": final.pnl_b,
         "netReturn": final.pnl_b / capital,
@@ -127,4 +145,27 @@ def calculate_metrics(
         "worstDay": min(overview, key=lambda day: day["dailyPnl"])["date"],
         "lastFill": last_fill,
     }
+    if days[-1].legs is not None:
+        summary["legs"] = [
+            {
+                "id": leg.id,
+                "name": leg.name,
+                "role": leg.role,
+                "direction": leg.direction,
+                "netPnl": leg.net_pnl,
+                "realizedPnl": leg.realized_pnl,
+                "unrealizedPnl": leg.net_pnl - leg.realized_pnl if leg.position else 0,
+                "totalFees": leg.total_fees,
+                "fills": leg.fills,
+                "closed": leg.closed,
+                "wins": leg.wins,
+                "openPosition": {
+                    "quantity": leg.position,
+                    "unrealizedPnl": leg.net_pnl - leg.realized_pnl
+                    if leg.position
+                    else 0,
+                },
+            }
+            for leg in days[-1].legs
+        ]
     return summary, overview

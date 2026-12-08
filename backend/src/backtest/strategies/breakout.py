@@ -4,7 +4,7 @@ from pydantic import Field
 
 from backtest.engine.base import BenchmarkInfo, RunWindow, Side, Simulation
 from backtest.engine.execution import Ledger
-from backtest.engine.rules import Sizing, all_bars, simulate_signals
+from backtest.engine.rules import Signal, Sizing, all_bars, simulate_signals
 from backtest.strategies.indicators import extremum
 from backtest.strategies.parameters import PositionParameters, StrategyConfig
 from backtest.strategies.registry import define_strategy
@@ -19,12 +19,7 @@ class Breakout(StrategyConfig[BreakoutParameters]):
     params: BreakoutParameters = Field(default_factory=BreakoutParameters)
 
 
-def simulate(
-    window: RunWindow,
-    ledger: Ledger,
-    benchmark: BenchmarkInfo,
-    params: BreakoutParameters,
-) -> Simulation:
+def build_signal(window: RunWindow, params: BreakoutParameters) -> Signal:
     bars = all_bars(window)
     highs = extremum(tuple(bar.high for bar in bars), params.period, highest=True)
     lows = extremum(tuple(bar.low for bar in bars), params.period, highest=False)
@@ -41,6 +36,16 @@ def simulate(
                 return "BUY"
         return None
 
+    return signal
+
+
+def simulate(
+    window: RunWindow,
+    ledger: Ledger,
+    benchmark: BenchmarkInfo,
+    params: BreakoutParameters,
+) -> Simulation:
+    signal = build_signal(window, params)
     return simulate_signals(
         window, ledger, benchmark, signal, Sizing(params.allocation_pct), params
     )

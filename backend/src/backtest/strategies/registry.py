@@ -16,7 +16,7 @@ from backtest.strategies.parameters import (
 if TYPE_CHECKING:
     from backtest.data.snapshot import Bar
     from backtest.engine.base import BenchmarkInfo, RunWindow, Simulation
-    from backtest.engine.execution import Ledger
+    from backtest.engine.execution import Execution, Ledger, ShortSettings
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,9 @@ class StrategyDefinition:
     simulate: Callable[[RunWindow, Ledger, BenchmarkInfo, Parameters], Simulation]
     warmup_bars: Callable[[Parameters], int]
     validate_sessions: Callable[[tuple[tuple[Bar, ...], ...]], None]
-    benchmark_shares: Callable[[Parameters], int | None] | None
+    benchmark_shares: Callable[[Parameters, Execution, float, float], int | None]
+    short_settings: Callable[[Parameters], ShortSettings | None]
+    parameter_period_error: Callable[[Parameters, str], str | None]
     period_error: str
     editor: str | None
     default_params: Parameters | None
@@ -53,7 +55,11 @@ def define_strategy[P: Parameters](
     periods: tuple[Period, ...] = ALL_PERIODS,
     warmup_bars: Callable[[P], int] = lambda _: 0,
     validate_sessions: Callable[[tuple[tuple[Bar, ...], ...]], None] = lambda _: None,
-    benchmark_shares: Callable[[P], int] | None = None,
+    benchmark_shares: Callable[[P, Execution, float, float], int | None] = (
+        lambda *_: None
+    ),
+    short_settings: Callable[[P], ShortSettings | None] = lambda _: None,
+    parameter_period_error: Callable[[P, str], str | None] = lambda *_: None,
     period_error: str = "当前策略不支持所选周期。",
     editor: str | None = None,
     default_params: P | None = None,
@@ -73,8 +79,16 @@ def define_strategy[P: Parameters](
     def warmup(params: Parameters) -> int:
         return warmup_bars(cast(P, params))
 
-    def shares(params: Parameters) -> int | None:
-        return benchmark_shares(cast(P, params)) if benchmark_shares else None
+    def shares(
+        params: Parameters, execution: Execution, first_open: float, capital: float
+    ) -> int | None:
+        return benchmark_shares(cast(P, params), execution, first_open, capital)
+
+    def short(params: Parameters) -> ShortSettings | None:
+        return short_settings(cast(P, params))
+
+    def validate_period(params: Parameters, period: str) -> str | None:
+        return parameter_period_error(cast(P, params), period)
 
     return StrategyDefinition(
         strategy_id,
@@ -86,7 +100,9 @@ def define_strategy[P: Parameters](
         run,
         warmup,
         validate_sessions,
-        shares if benchmark_shares else None,
+        shares,
+        short,
+        validate_period,
         period_error,
         editor,
         default_params,
@@ -101,6 +117,7 @@ def strategies() -> MappingProxyType[str, StrategyDefinition]:
         bollinger,
         breakout,
         buy_hold,
+        composite,
         dca,
         intraday_t,
         rsi_reversion,
@@ -117,6 +134,7 @@ def strategies() -> MappingProxyType[str, StrategyDefinition]:
         breakout.DEFINITION,
         dca.DEFINITION,
         rule_builder.DEFINITION,
+        composite.DEFINITION,
     )
     by_id = {definition.id: definition for definition in definitions}
     if len(by_id) != len(definitions):

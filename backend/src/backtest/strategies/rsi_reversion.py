@@ -4,7 +4,7 @@ from pydantic import Field
 
 from backtest.engine.base import BenchmarkInfo, RunWindow, Side, Simulation
 from backtest.engine.execution import Ledger
-from backtest.engine.rules import Sizing, all_bars, simulate_signals
+from backtest.engine.rules import Signal, Sizing, all_bars, simulate_signals
 from backtest.strategies.indicators import rsi
 from backtest.strategies.parameters import (
     ParameterRule,
@@ -33,9 +33,7 @@ class RsiReversion(StrategyConfig[RsiParameters]):
     params: RsiParameters = Field(default_factory=RsiParameters)
 
 
-def simulate(
-    window: RunWindow, ledger: Ledger, benchmark: BenchmarkInfo, params: RsiParameters
-) -> Simulation:
+def build_signal(window: RunWindow, params: RsiParameters) -> Signal:
     values = rsi(tuple(bar.close for bar in all_bars(window)), params.period)
 
     def signal(index: int, holding: bool) -> Side | None:
@@ -48,6 +46,13 @@ def simulate(
             return "SELL"
         return None
 
+    return signal
+
+
+def simulate(
+    window: RunWindow, ledger: Ledger, benchmark: BenchmarkInfo, params: RsiParameters
+) -> Simulation:
+    signal = build_signal(window, params)
     return simulate_signals(
         window, ledger, benchmark, signal, Sizing(params.allocation_pct), params
     )

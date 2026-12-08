@@ -52,28 +52,51 @@ def risk_exit(
     entry: float,
     params: RiskSettings,
     trailing_stop: float | None,
+    *,
+    short: bool = False,
+    target_penetration: float = 0,
 ) -> tuple[float, ReasonCode, str] | None:
-    stop = entry * (1 - params.stop_loss_pct / 100) if params.stop_loss_pct else None
-    trailing = trailing_stop is not None and (stop is None or trailing_stop > stop)
-    if trailing:
+    sign = -1 if short else 1
+    stop = (
+        entry * (1 - sign * params.stop_loss_pct / 100)
+        if params.stop_loss_pct
+        else None
+    )
+    trailing = trailing_stop is not None and (
+        stop is None or sign * trailing_stop > sign * stop
+    )
+    if trailing_stop is not None and trailing:
         stop = trailing_stop
     target = (
-        entry * (1 + params.take_profit_pct / 100) if params.take_profit_pct else None
+        entry * (1 + sign * params.take_profit_pct / 100)
+        if params.take_profit_pct
+        else None
     )
-    if stop is not None and bar.open <= stop:
+    if stop is not None and sign * bar.open <= sign * stop:
+        relation = "高于" if short else "低于"
         if trailing:
-            return bar.open, "TRAILING_STOP_GAP", "开盘已低于追踪止损价，按开盘价出场。"
-        return bar.open, "STOP_GAP", "开盘已低于止损价，按开盘价出场。"
-    if target is not None and bar.open >= target:
+            return (
+                bar.open,
+                "TRAILING_STOP_GAP",
+                f"开盘已{relation}追踪止损价，按开盘价出场。",
+            )
+        return bar.open, "STOP_GAP", f"开盘已{relation}止损价，按开盘价出场。"
+    target_threshold = None if target is None else sign * target + target_penetration
+    if target_threshold is not None and sign * bar.open >= target_threshold:
         return bar.open, "TAKE_PROFIT_GAP", "开盘已达到止盈价，按开盘价出场。"
-    if stop is not None and bar.low <= stop:
-        if target is not None and bar.high >= target:
+    adverse = bar.high if short else bar.low
+    favorable = bar.low if short else bar.high
+    target_hit = target_threshold is not None and sign * favorable >= target_threshold
+    if stop is not None and sign * adverse <= sign * stop:
+        if target_hit:
             return stop, "STOP_FIRST", "本根同时触及止损与止盈，按止损优先。"
+        extreme = "最高价" if short else "最低价"
         if trailing:
-            return stop, "TRAILING_STOP_HIT", "本根最低价触及追踪止损。"
-        return stop, "STOP_HIT", "本根最低价触及止损。"
-    if target is not None and bar.high >= target:
-        return target, "TAKE_PROFIT_HIT", "本根最高价触及止盈。"
+            return stop, "TRAILING_STOP_HIT", f"本根{extreme}触及追踪止损。"
+        return stop, "STOP_HIT", f"本根{extreme}触及止损。"
+    if target is not None and target_hit:
+        extreme = "最低价" if short else "最高价"
+        return target, "TAKE_PROFIT_HIT", f"本根{extreme}触及止盈。"
     return None
 
 
@@ -108,12 +131,17 @@ def simulate_bars(
         states: list[BarState] = []
         for bar_index, bar in enumerate(session):
             on_bar(bar, index, bar_index, events)
-            pnl = ledger.cash + ledger.position * bar.close - capital
-            state = BarState(bar, ledger.position, benchmark.pnl(bar.close), pnl)
+            last = bar_index == len(session) - 1
+            if last:
+                ledger.accrue_borrow_fee(bar.close)
+            pnl = ledger.equity(bar.close) - capital
+            state = BarState(
+                bar, ledger.position, benchmark.pnl(bar.close), pnl, ledger.borrow_fees
+            )
             states.append(state)
             index += 1
             day = None
-            if bar_index == len(session) - 1:
+            if last:
                 day = DayResult(session[0].trading_date, tuple(states), tuple(events))
             yield state, day
 

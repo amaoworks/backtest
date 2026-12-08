@@ -1,7 +1,8 @@
 export interface ParameterSchema {
   $defs?: Record<string, ParameterSchema>;
   $ref?: string;
-  type?: "object" | "array" | "string" | "number" | "integer" | "null";
+  type?:
+    "object" | "array" | "string" | "number" | "integer" | "boolean" | "null";
   properties?: Record<string, ParameterSchema>;
   required?: string[];
   additionalProperties?: boolean;
@@ -10,6 +11,9 @@ export interface ParameterSchema {
   maxItems?: number;
   minimum?: number;
   maximum?: number;
+  exclusiveMinimum?: number;
+  minLength?: number;
+  maxLength?: number;
   multipleOf?: number;
   pattern?: string;
   enum?: unknown[];
@@ -123,6 +127,8 @@ export function validateParameterSchema(
           return issue("请输入整数。");
         if (schema.minimum != null && input < schema.minimum)
           return issue(`不得低于 ${schema.minimum}。`);
+        if (schema.exclusiveMinimum != null && input <= schema.exclusiveMinimum)
+          return issue(`必须大于 ${schema.exclusiveMinimum}。`);
         if (schema.maximum != null && input > schema.maximum)
           return issue(`不得高于 ${schema.maximum}。`);
         if (
@@ -134,11 +140,23 @@ export function validateParameterSchema(
         break;
       case "string":
         if (typeof input !== "string") return issue("请输入文字。");
+        if (schema.minLength != null && input.trim().length < schema.minLength)
+          return issue("此项必填。");
+        if (
+          schema.maxLength != null &&
+          Array.from(input).length > schema.maxLength
+        )
+          return issue(`最多允许 ${schema.maxLength} 个字符。`);
         if (schema.pattern && !new RegExp(schema.pattern, "u").test(input)) {
           return issue(
-            "指标名称须以英文字母或下划线开头，最多 24 个英文字母、数字或下划线。",
+            field.startsWith("legs.") && field.endsWith(".id")
+              ? "腿 ID 只能使用英文字母、数字和下划线。"
+              : "指标名称须以英文字母或下划线开头，最多 24 个英文字母、数字或下划线。",
           );
         }
+        break;
+      case "boolean":
+        if (typeof input !== "boolean") return issue("请选择开或关。");
         break;
       case "null":
         if (input !== null) return issue("此项应为空。");

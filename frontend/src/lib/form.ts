@@ -5,13 +5,30 @@ import {
   multipleOf,
   validateParameterSchema,
   type ParameterSchema,
+  type ParameterIssue,
 } from "./parameterSchema";
-import { editorParameters } from "./ruleBuilder";
+import { compositeSummary, validateComposite } from "./composite";
+import { editorParameters as ruleEditors } from "./ruleBuilder";
 
 export type StrategyId = components["schemas"]["StrategyId"];
 export type StrategySchema = components["schemas"]["CatalogStrategy"];
 export type Period = components["schemas"]["Period"];
 export type StrategyParams = Record<string, unknown>;
+
+const editorParameters: Record<
+  string,
+  {
+    validate: (
+      params: StrategyParams,
+      schema: ParameterSchema,
+      period?: Period,
+    ) => ParameterIssue | null;
+    summary: (params: StrategyParams) => string | null;
+  }
+> = {
+  ...ruleEditors,
+  composite: { validate: validateComposite, summary: compositeSummary },
+};
 
 export interface SetupInput {
   label?: string;
@@ -206,13 +223,14 @@ const comparisons: Record<string, (left: number, right: number) => boolean> = {
 export function validateStrategyParams(
   definition: StrategySchema,
   params: StrategyParams,
+  period?: Period,
 ): FieldError | null {
   if (definition.params_schema) {
     const schema = definition.params_schema as ParameterSchema;
     const issue =
       validateParameterSchema(schema, params) ??
       (definition.editor
-        ? editorParameters[definition.editor]?.validate(params, schema)
+        ? editorParameters[definition.editor]?.validate(params, schema, period)
         : null);
     if (issue) return { ok: false, ...issue };
   }
@@ -321,7 +339,11 @@ export function validateSetup(
   });
   if (parsed.success) {
     return (
-      validateStrategyParams(definition, strategyParams(input, definition)) ?? {
+      validateStrategyParams(
+        definition,
+        strategyParams(input, definition),
+        lockedPeriod(definition, input.period),
+      ) ?? {
         ok: true,
       }
     );

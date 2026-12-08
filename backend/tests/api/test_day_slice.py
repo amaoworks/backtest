@@ -177,3 +177,36 @@ def test_chart_payload_aggregates_large_intraday_runs() -> None:
     assert bars[0]["volume"] == 8000.0
     assert isinstance(fills, list) and len(fills) == 1
     assert fills[0]["barIndex"] == 2
+
+
+def test_chart_exposes_only_sleeve_fills_with_the_same_bar_index_mapping() -> None:
+    base_bar = {
+        "time": "09:35",
+        "open": 100,
+        "high": 102,
+        "low": 98,
+        "close": 101,
+        "position": -5,
+    }
+    fill = {"kind": "fill", "barIndex": 1, "side": "BUY", "legId": "upside"}
+    days = [
+        {"date": "2024-01-02", "bars": [base_bar], "events": []},
+        {
+            "date": "2024-01-03",
+            "bars": [base_bar, base_bar],
+            "events": [],
+            "legEvents": [{**fill, "kind": "submit"}, fill],
+        },
+    ]
+    ordinary = _build_chart_payload(days, "intraday")
+    assert ordinary["fills"] == []
+    assert ordinary["legFills"] == [{**fill, "date": "2024-01-03", "barIndex": 2}]
+
+    days[0]["bars"] *= 5000
+    aggregate = _build_chart_payload(days, "intraday")
+    assert aggregate["fills"] == []
+    assert aggregate["legFills"] == [{**fill, "date": "2024-01-03", "barIndex": 1}]
+    assert "legFills" not in _build_chart_payload(days[:1], "intraday")
+    assert (
+        _build_chart_payload([{**days[1], "legEvents": []}], "daily")["legFills"] == []
+    )

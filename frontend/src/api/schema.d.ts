@@ -712,6 +712,7 @@ export interface components {
             /** Rate Limit */
             rate_limit?: number | null;
         };
+        Allocation: components["schemas"]["ShareSizing"] | components["schemas"]["CashAllocation"];
         /** Body_createUpload */
         Body_createUpload: {
             /**
@@ -832,6 +833,16 @@ export interface components {
              */
             id: "buy_hold";
         };
+        /** CashAllocation */
+        CashAllocation: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "cash_pct";
+            /** Value */
+            value: number;
+        };
         /** CashSizing */
         CashSizing: {
             /**
@@ -908,6 +919,66 @@ export interface components {
             /** Detail */
             detail?: string | null;
         };
+        /** Composite */
+        Composite: {
+            params: components["schemas"]["CompositeParameters"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            id: "composite";
+        };
+        /** CompositeLeg */
+        CompositeLeg: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            role: components["schemas"]["LegRole"];
+            direction: components["schemas"]["Direction"];
+            allocation: components["schemas"]["Allocation"];
+            gate?: components["schemas"]["Gate"] | null;
+            /** Sma Period */
+            sma_period?: number | null;
+            strategy: components["schemas"]["LegStrategy"];
+        };
+        /** CompositeParameters */
+        CompositeParameters: {
+            /**
+             * Version
+             * @default 1
+             * @constant
+             */
+            version: 1;
+            /**
+             * Benchmark Mode
+             * @default base_leg
+             * @enum {string}
+             */
+            benchmark_mode: "base_leg" | "buy_hold";
+            /**
+             * Netting
+             * @default true
+             */
+            netting: boolean;
+            /**
+             * Initial Margin Pct
+             * @default 100
+             */
+            initial_margin_pct: number;
+            /**
+             * Borrow Fee Apr
+             * @default 0
+             */
+            borrow_fee_apr: number;
+            /** Legs */
+            legs: components["schemas"]["CompositeLeg"][];
+        };
         /** ConditionGroup */
         ConditionGroup: {
             /**
@@ -971,6 +1042,10 @@ export interface components {
              */
             amount: number;
         };
+        /** @enum {string} */
+        Direction: "long" | "short";
+        /** @enum {string} */
+        Gate: "always" | "above_prev_close" | "below_prev_close" | "above_session_open" | "below_session_open" | "above_sma" | "below_sma";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -983,6 +1058,15 @@ export interface components {
             database: components["schemas"]["ComponentStatus"];
             worker: components["schemas"]["ComponentStatus"];
             futu: components["schemas"]["ComponentStatus"];
+        };
+        /** Hold */
+        Hold: {
+            params?: components["schemas"]["HoldParameters"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            id: "hold";
         };
         /** HoldParameters */
         HoldParameters: Record<string, never>;
@@ -1069,6 +1153,9 @@ export interface components {
             slippage_bps: number;
             strategy: components["schemas"]["Strategy"];
         };
+        /** @enum {string} */
+        LegRole: "base" | "overlay";
+        LegStrategy: components["schemas"]["Hold"] | components["schemas"]["TTrade"] | components["schemas"]["SmaCross"] | components["schemas"]["RsiReversion"] | components["schemas"]["Bollinger"] | components["schemas"]["Breakout"] | components["schemas"]["RuleBuilder"];
         /** MacdIndicator */
         MacdIndicator: {
             /** Name */
@@ -1295,15 +1382,69 @@ export interface components {
              */
             take_profit_pct: number;
         };
-        Strategy: components["schemas"]["BuyHold"] | components["schemas"]["SmaCross"] | components["schemas"]["IntradayT"] | components["schemas"]["RsiReversion"] | components["schemas"]["Bollinger"] | components["schemas"]["Breakout"] | components["schemas"]["Dca"] | components["schemas"]["RuleBuilder"];
+        Strategy: components["schemas"]["BuyHold"] | components["schemas"]["SmaCross"] | components["schemas"]["IntradayT"] | components["schemas"]["RsiReversion"] | components["schemas"]["Bollinger"] | components["schemas"]["Breakout"] | components["schemas"]["Dca"] | components["schemas"]["RuleBuilder"] | components["schemas"]["Composite"];
         /** @enum {string} */
-        StrategyId: "buy_hold" | "sma_cross" | "intraday_t" | "rsi_reversion" | "bollinger" | "breakout" | "dca" | "rule_builder";
+        StrategyId: "buy_hold" | "sma_cross" | "intraday_t" | "rsi_reversion" | "bollinger" | "breakout" | "dca" | "rule_builder" | "composite";
         /** SummaryPart */
         SummaryPart: {
             /** Text */
             text: string;
             /** Omit Default */
             omit_default?: string | null;
+        };
+        /** TTrade */
+        TTrade: {
+            params?: components["schemas"]["TTradeParameters"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            id: "t_trade";
+        };
+        /** TTradeParameters */
+        TTradeParameters: {
+            /**
+             * Trigger Mode
+             * @default breakout_up
+             * @enum {string}
+             */
+            trigger_mode: "pullback" | "breakout_up";
+            /**
+             * Entry Bps
+             * @default 20
+             */
+            entry_bps: number;
+            /**
+             * Target Bps
+             * @default 35
+             */
+            target_bps: number;
+            /**
+             * Stop Bps
+             * @default 25
+             */
+            stop_bps: number;
+            /**
+             * Expire Bars
+             * @default 3
+             */
+            expire_bars: number;
+            /**
+             * Fill Rule
+             * @default through
+             * @enum {string}
+             */
+            fill_rule: "through" | "touch";
+            /**
+             * Eod Flatten
+             * @default false
+             */
+            eod_flatten: boolean;
+            /**
+             * Cost Cents
+             * @default 0
+             */
+            cost_cents: number;
         };
         /** ValidationError */
         ValidationError: {

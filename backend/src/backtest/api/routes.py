@@ -478,10 +478,13 @@ def _public_saved_strategy(row: SavedStrategy) -> dict[str, object]:
 
 def _validate_strategy_period(strategy: Strategy, period: str) -> None:
     definition = strategy_registry()[strategy.id]
-    if period not in definition.periods:
-        raise ApiError(
-            422, "VALIDATION_ERROR", definition.period_error, {"field": "period"}
-        )
+    error = (
+        definition.parameter_period_error(strategy.params, period)
+        if period in definition.periods
+        else definition.period_error
+    )
+    if error is not None:
+        raise ApiError(422, "VALIDATION_ERROR", error, {"field": "period"})
 
 
 def _validate_saved_strategy(body: SavedStrategyIn) -> tuple[RunConfig, str]:
@@ -1365,14 +1368,16 @@ def _build_chart_payload(
     aggregate = granularity == "intraday" and total_bars > _MAX_INTRADAY_CHART_BARS
     bars: list[dict[str, Any]] = []
     fills: list[dict[str, Any]] = []
+    leg_fills: list[dict[str, Any]] = []
+    has_leg_events = any("legEvents" in item for item in days)
 
-    if aggregate:
-        for item in days:
-            item_bars = item["bars"]
+    for item in days:
+        item_bars = item["bars"]
+        session_date = item["date"]
+        offset = len(bars)
+        if aggregate:
             if not item_bars:
                 continue
-            session_date = item["date"]
-            bar_index = len(bars)
             first = item_bars[0]
             last = item_bars[-1]
             volume_sum = sum(
@@ -1395,44 +1400,32 @@ def _build_chart_payload(
             if has_volume:
                 aggregated_bar["volume"] = volume_sum
             bars.append(aggregated_bar)
-            for event in item["events"]:
-                if event["kind"] == "fill":
-                    fills.append(
-                        {
-                            **event,
-                            "date": session_date,
-                            "barIndex": bar_index,
-                        }
-                    )
-        return {
-            "resolution": "1d_agg",
-            "granularity": "daily",
-            "totalBars": total_bars,
-            "bars": bars,
-            "fills": fills,
-        }
-
-    for item in days:
-        session_date = item["date"]
-        offset = len(bars)
-        for bar in item["bars"]:
-            bars.append({**bar, "date": session_date})
-        for event in item["events"]:
-            if event["kind"] == "fill":
-                fills.append(
-                    {
-                        **event,
-                        "date": session_date,
-                        "barIndex": offset + int(event["barIndex"]),
-                    }
-                )
-    return {
-        "resolution": "1d" if granularity == "daily" else "5m",
-        "granularity": granularity,
+        else:
+            bars.extend({**bar, "date": session_date} for bar in item_bars)
+        for key, target in (("events", fills), ("legEvents", leg_fills)):
+            target.extend(
+                {
+                    **event,
+                    "date": session_date,
+                    "barIndex": offset
+                    if aggregate
+                    else offset + int(event["barIndex"]),
+                }
+                for event in item.get(key, ())
+                if event["kind"] == "fill"
+            )
+    payload: dict[str, object] = {
+        "resolution": "1d_agg"
+        if aggregate
+        else ("1d" if granularity == "daily" else "5m"),
+        "granularity": "daily" if aggregate else granularity,
         "totalBars": total_bars,
         "bars": bars,
         "fills": fills,
     }
+    if has_leg_events:
+        payload["legFills"] = leg_fills
+    return payload
 
 
 def _slice_day(
@@ -1448,13 +1441,16 @@ def _slice_day(
         for event in events:
             if event["kind"] == "fill":
                 focus = int(event["barIndex"])
-        return {
+        payload: dict[str, object] = {
             "date": selected,
             "granularity": "intraday",
             "focusIndex": focus,
             "bars": bars,
             "events": events,
         }
+        if "legEvents" in day:
+            payload["legEvents"] = day["legEvents"]
+        return payload
     index = next(
         (position for position, item in enumerate(days) if item["date"] == selected),
         None,
@@ -1464,30 +1460,32 @@ def _slice_day(
     window = days[max(0, index - 15) : index + 16]
     bars: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
+    leg_events: list[dict[str, Any]] = []
     focus = 0
     for item in window:
         item_bars = item["bars"]
-        item_events = item["events"]
         offset = len(bars)
         session_date = item["date"]
-        chosen = (
-            item_events
-            if session_date == selected
-            else [event for event in item_events if event["kind"] == "fill"]
-        )
         if session_date == selected:
             focus = offset
-        for event in chosen:
-            events.append({**event, "barIndex": offset + int(event["barIndex"])})
+        for key, target in (("events", events), ("legEvents", leg_events)):
+            target.extend(
+                {**event, "barIndex": offset + int(event["barIndex"])}
+                for event in item.get(key, [])
+                if session_date == selected or event["kind"] == "fill"
+            )
         for bar in item_bars:
             bars.append({**bar, "date": session_date})
-    return {
+    payload = {
         "date": selected,
         "granularity": "daily",
         "focusIndex": focus,
         "bars": bars,
         "events": events,
     }
+    if leg_events:
+        payload["legEvents"] = leg_events
+    return payload
 
 
 def _load_result(record: ResultRecord) -> dict[str, Any]:

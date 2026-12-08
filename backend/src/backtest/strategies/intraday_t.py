@@ -65,7 +65,7 @@ DEFINITION = define_strategy(
     simulate_intraday,
     periods=("5m",),
     validate_sessions=validate_sessions,
-    benchmark_shares=lambda params: params.base_shares,
+    benchmark_shares=lambda params, *_: params.base_shares,
     period_error="日内做 T 需要 5 分钟行情。",
     summary=(
         SummaryPart("底仓 {base_shares} · 买-{entry_cents}¢ / 卖+{target_cents}¢"),

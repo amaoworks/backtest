@@ -458,6 +458,8 @@ export function RuleBuilder({
   error,
   onChange,
   wide = false,
+  showSizing = true,
+  short = false,
 }: {
   value: Rule;
   defaultRule: Rule;
@@ -465,6 +467,8 @@ export function RuleBuilder({
   error: ParameterIssue | null;
   onChange: (value: Rule) => void;
   wide?: boolean;
+  showSizing?: boolean;
+  short?: boolean;
 }) {
   const errorId = useId();
   const limits = ruleLimits(schema);
@@ -473,6 +477,9 @@ export function RuleBuilder({
   const allowCondition = totalConditions < limits.conditions;
   const errorSection = error?.field.split(".")[0] ?? "";
   const shares = value.sizing.type === "shares";
+  const labels = short
+    ? { ...sectionNames, entry: "入场条件（卖空）", exit: "出场条件（买回）" }
+    : sectionNames;
 
   function updateIndicator(index: number, indicator: Indicator) {
     const original = value.indicators[index];
@@ -542,7 +549,7 @@ export function RuleBuilder({
       {(["entry", "exit"] as const).map((side) => (
         <GroupEditor
           key={side}
-          title={sectionNames[side]}
+          title={labels[side]}
           value={value[side]}
           indicators={value.indicators}
           onChange={(next) => onChange({ ...value, [side]: next })}
@@ -552,41 +559,43 @@ export function RuleBuilder({
         />
       ))}
       <div className={wide ? "rule-risk-grid" : "rule-stack"}>
-        <fieldset className="rule-section">
-          <legend>仓位</legend>
-          <label className="field">
-            仓位方式
-            <select
-              aria-label="仓位方式"
-              value={value.sizing.type}
-              onChange={(event) =>
+        {showSizing && (
+          <fieldset className="rule-section">
+            <legend>仓位</legend>
+            <label className="field">
+              仓位方式
+              <select
+                aria-label="仓位方式"
+                value={value.sizing.type}
+                onChange={(event) =>
+                  onChange({
+                    ...value,
+                    sizing:
+                      event.target.value === "shares"
+                        ? { type: "shares", value: 1 }
+                        : { type: "cash_pct", value: 100 },
+                  })
+                }
+              >
+                <option value="cash_pct">可用现金百分比</option>
+                <option value="shares">固定股数</option>
+              </select>
+            </label>
+            <NumberField
+              label={shares ? "固定买入股数" : "可用现金投入（%）"}
+              value={value.sizing.value}
+              min={1}
+              max={shares ? 1_000_000 : 100}
+              step={shares ? 1 : 0.1}
+              onChange={(amount) =>
                 onChange({
                   ...value,
-                  sizing:
-                    event.target.value === "shares"
-                      ? { type: "shares", value: 1 }
-                      : { type: "cash_pct", value: 100 },
+                  sizing: { ...value.sizing, value: amount },
                 })
               }
-            >
-              <option value="cash_pct">可用现金百分比</option>
-              <option value="shares">固定股数</option>
-            </select>
-          </label>
-          <NumberField
-            label={shares ? "固定买入股数" : "可用现金投入（%）"}
-            value={value.sizing.value}
-            min={1}
-            max={shares ? 1_000_000 : 100}
-            step={shares ? 1 : 0.1}
-            onChange={(amount) =>
-              onChange({
-                ...value,
-                sizing: { ...value.sizing, value: amount },
-              })
-            }
-          />
-        </fieldset>
+            />
+          </fieldset>
+        )}
         <fieldset className="rule-section">
           <legend>风控</legend>
           <div className="pair">
@@ -679,9 +688,7 @@ export function RuleBuilder({
       <div id={errorId} aria-live="polite">
         {error && (
           <p className="field-error">
-            {sectionNames[errorSection]
-              ? `${sectionNames[errorSection]}：`
-              : ""}
+            {labels[errorSection] ? `${labels[errorSection]}：` : ""}
             {error.message}
           </p>
         )}

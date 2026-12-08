@@ -676,6 +676,8 @@ export function SetupPanel({
 
               {activeStrategy && (
                 <StrategyParameters
+                  catalog={strategies}
+                  period={period}
                   definition={activeStrategy}
                   params={strategyParams(form, activeStrategy)}
                   onChange={(params) =>

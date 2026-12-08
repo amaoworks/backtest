@@ -4,7 +4,7 @@ from pydantic import Field
 
 from backtest.engine.base import BenchmarkInfo, RunWindow, Side, Simulation
 from backtest.engine.execution import Ledger
-from backtest.engine.rules import Sizing, all_bars, simulate_signals
+from backtest.engine.rules import Signal, Sizing, all_bars, simulate_signals
 from backtest.strategies.indicators import bollinger_bands
 from backtest.strategies.parameters import PositionParameters, StrategyConfig
 from backtest.strategies.registry import define_strategy
@@ -24,12 +24,7 @@ class Bollinger(StrategyConfig[BollingerParameters]):
     params: BollingerParameters = Field(default_factory=BollingerParameters)
 
 
-def simulate(
-    window: RunWindow,
-    ledger: Ledger,
-    benchmark: BenchmarkInfo,
-    params: BollingerParameters,
-) -> Simulation:
+def build_signal(window: RunWindow, params: BollingerParameters) -> Signal:
     closes = tuple(bar.close for bar in all_bars(window))
     _, middle, lower = bollinger_bands(closes, params.period, params.deviations)
 
@@ -43,6 +38,16 @@ def simulate(
             return "SELL"
         return None
 
+    return signal
+
+
+def simulate(
+    window: RunWindow,
+    ledger: Ledger,
+    benchmark: BenchmarkInfo,
+    params: BollingerParameters,
+) -> Simulation:
+    signal = build_signal(window, params)
     return simulate_signals(
         window, ledger, benchmark, signal, Sizing(params.allocation_pct), params
     )

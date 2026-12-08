@@ -339,6 +339,94 @@ def test_rerun_matches_and_skips_futu(stack: dict[str, object]) -> None:
     client.close()
 
 
+def test_composite_catalog_preset_and_backtest_result(stack: dict[str, object]) -> None:
+    with closing(_login(stack)) as client:
+        catalog = client.get("/api/strategies")
+        assert catalog.status_code == 200
+        definition = next(item for item in catalog.json() if item["id"] == "composite")
+        assert definition["name"] == "复合策略"
+        assert definition["editor"] == "composite"
+        assert definition["periods"] == ["1d", "5m"]
+        schema = definition["params_schema"]
+        assert schema["properties"]["version"]["const"] == 1
+        assert schema["$defs"]["CompositeLeg"]["properties"]["strategy"]["$ref"] == (
+            "#/$defs/LegStrategy"
+        )
+        leg_schema = schema["$defs"]["LegStrategy"]
+        assert set(leg_schema["discriminator"]["mapping"]) == {
+            "hold",
+            "t_trade",
+            "sma_cross",
+            "rsi_reversion",
+            "bollinger",
+            "breakout",
+            "rule_builder",
+        }
+
+        response = client.get("/api/openapi.json")
+        assert response.status_code == 200
+        components = response.json()["components"]["schemas"]
+        assert components["CompositeParameters"]["properties"]["version"]["const"] == 1
+        assert components["Strategy"]["discriminator"]["mapping"]["composite"] == (
+            "#/components/schemas/Composite"
+        )
+
+        params = definition["default_params"]
+        strategy = {"id": "composite", "params": params}
+        body = {"name": "空头底仓和 T 腿", "period": "1d", "strategy": strategy}
+        saved = client.post("/api/saved-strategies", headers=HEADERS, json=body)
+        assert saved.status_code == 201, saved.text
+        response = client.get("/api/saved-strategies")
+        assert response.status_code == 200
+        assert response.json()["items"] == [saved.json()]
+        assert saved.json()["strategy_id"] == "composite"
+        assert saved.json()["params"] == params
+
+        days = _days()
+        upload = client.post(
+            "/api/uploads",
+            headers=HEADERS,
+            files={"file": ("voo.csv", _csv(days), "text/csv")},
+            data={
+                "symbol": "US.VOO",
+                "timezone": "America/New_York",
+                "time_semantics": "bar_end",
+                "adjustment": "none",
+            },
+        )
+        assert upload.status_code == 200, upload.text
+        created = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={
+                "data": {"source": "upload", "upload_id": upload.json()["id"]},
+                "start": days[0].isoformat(),
+                "end": days[-1].isoformat(),
+                "capital": 25_000,
+                "strategy": strategy,
+            },
+        )
+        assert created.status_code == 202, created.text
+        job_id = created.json()["id"]
+        finished = _wait(client, job_id)
+        assert finished["status"] == "succeeded", finished
+        result = client.get(f"/api/jobs/{job_id}/export/result.json").json()
+        assert result["labelA"] == "A · 持有相同空头底仓"
+        assert result["summary"]["legs"][0]["openPosition"]["quantity"] == -100
+        assert result["summary"]["legs"][1]["fills"] >= 1
+        response = client.get(f"/api/jobs/{job_id}/days/{days[1].isoformat()}")
+        assert response.status_code == 200
+        sleeve_events = response.json()["legEvents"]
+        assert any(
+            event["legId"] == "upside_t" and event["barIndex"] == 1
+            for event in sleeve_events
+        )
+
+        params["legs"][1]["strategy"]["params"]["eod_flatten"] = True
+        invalid = client.post("/api/saved-strategies", headers=HEADERS, json=body)
+        assert invalid.status_code == 422
+
+
 def test_limits_cancel_timeout_and_interrupt(
     tmp_path: Path, provider: OidcProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:

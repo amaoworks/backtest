@@ -4,7 +4,7 @@ from pydantic import Field
 
 from backtest.engine.base import BenchmarkInfo, RunWindow, Side, Simulation
 from backtest.engine.execution import Ledger
-from backtest.engine.rules import Sizing, all_bars, simulate_signals
+from backtest.engine.rules import Signal, Sizing, all_bars, simulate_signals
 from backtest.strategies.indicators import Series, average_series
 from backtest.strategies.parameters import (
     AllocationPct,
@@ -53,9 +53,7 @@ def crosses(fast: Series, slow: Series, index: int) -> Side | None:
     return None
 
 
-def simulate(
-    window: RunWindow, ledger: Ledger, benchmark: BenchmarkInfo, params: SmaParameters
-) -> Simulation:
+def build_signal(window: RunWindow, params: SmaParameters) -> Signal:
     closes = tuple(bar.close for bar in all_bars(window))
     fast = average_series(closes, params.fast)
     slow = average_series(closes, params.slow)
@@ -64,6 +62,13 @@ def simulate(
         side: Side = "SELL" if holding else "BUY"
         return side if crosses(fast, slow, index) == side else None
 
+    return signal
+
+
+def simulate(
+    window: RunWindow, ledger: Ledger, benchmark: BenchmarkInfo, params: SmaParameters
+) -> Simulation:
+    signal = build_signal(window, params)
     return simulate_signals(
         window, ledger, benchmark, signal, Sizing(params.allocation_pct), params
     )

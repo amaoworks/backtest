@@ -5,6 +5,26 @@ export interface FillLocation {
   index: number;
 }
 
+interface OpenPosition {
+  quantity: number;
+  unrealizedPnl: number;
+}
+
+export interface LegSummary {
+  id: string;
+  name: string;
+  role: "base" | "overlay";
+  direction: "long" | "short";
+  netPnl: number;
+  realizedPnl: number;
+  unrealizedPnl: number;
+  totalFees: number;
+  fills: number;
+  closed: number;
+  wins: number;
+  openPosition: OpenPosition;
+}
+
 export interface Summary {
   netPnl: number;
   netReturn: number;
@@ -19,7 +39,8 @@ export interface Summary {
   winRate: number | null;
   maxPosition: number;
   totalFees: number;
-  openPosition: { quantity: number; unrealizedPnl: number };
+  openPosition: OpenPosition;
+  legs?: LegSummary[];
   realizedPnl?: number;
   worstDay?: string;
   lastFill?: FillLocation | null;
@@ -60,6 +81,8 @@ export interface TradeEvent {
   orderId: number;
   fee?: number;
   realizedPnl?: number;
+  legId?: string;
+  legName?: string;
   reasonCode: string;
   reason: string;
 }
@@ -70,6 +93,7 @@ export interface DayPayload {
   focusIndex: number;
   bars: Bar[];
   events: TradeEvent[];
+  legEvents?: TradeEvent[];
 }
 
 export interface ChartFill extends TradeEvent {
@@ -82,7 +106,10 @@ export interface ChartPayload {
   totalBars: number;
   bars: Bar[];
   fills: ChartFill[];
+  legFills?: ChartFill[];
 }
+
+export type TradeScope = "portfolio" | "legs";
 
 export interface JobView {
   id: string;

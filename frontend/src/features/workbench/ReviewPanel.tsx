@@ -1,8 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { playbackFrame } from "../../lib/playback";
-import { money, price2, shares, signedMoney, tone } from "../../lib/time";
+import {
+  money,
+  positionLabel,
+  price2,
+  shares,
+  signedMoney,
+  tone,
+} from "../../lib/time";
 import { ReviewChart } from "./charts";
-import type { Bar, DayPayload, OverviewDay, TradeEvent } from "./types";
+import { TradeScopeControl } from "./TradeScopeControl";
+import type {
+  Bar,
+  DayPayload,
+  OverviewDay,
+  TradeEvent,
+  TradeScope,
+} from "./types";
 
 function eventKindLabel(kind: TradeEvent["kind"]): string {
   if (kind === "fill") return "成交 (fill)";
@@ -30,12 +44,19 @@ function FillDetail({
     );
   }
   const bar = bars[event.barIndex];
+  const legLabel = event.legName ?? event.legId;
   const title = `${event.kind === "fill" ? "成交" : event.kind === "cancel" ? "撤单" : "委托"} · ${event.side === "BUY" ? "买入" : "卖出"} · #${event.orderId}`;
   return (
     <div className="inspector" data-testid="fill-detail">
       <h3>{title}</h3>
       <p className="reason">{event.reason}</p>
       <dl className="detail">
+        {legLabel && (
+          <>
+            <dt>策略腿</dt>
+            <dd>{legLabel}</dd>
+          </>
+        )}
         <dt>价格</dt>
         <dd className="num">{price2(event.price)}</dd>
         <dt>数量</dt>
@@ -56,8 +77,8 @@ function FillDetail({
         <dd className="num">{event.ts}</dd>
         <dt>收盘价</dt>
         <dd className="num">{bar ? price2(bar.close) : "—"}</dd>
-        <dt>策略持股</dt>
-        <dd className="num">{bar ? `${shares(bar.position)} 股` : "—"}</dd>
+        <dt>组合持仓</dt>
+        <dd className="num">{bar ? positionLabel(bar.position) : "—"}</dd>
         <dt>高低区间</dt>
         <dd className="num">
           {bar ? `${price2(bar.low)} – ${price2(bar.high)}` : "—"}
@@ -81,6 +102,8 @@ export function ReviewPanel({
   onJumpWorstDay,
   onJumpLastFill,
   onSelectOrder,
+  scope,
+  onScopeChange,
 }: {
   jobId: string | null;
   dayData: DayPayload | undefined;
@@ -95,6 +118,8 @@ export function ReviewPanel({
   onJumpWorstDay: () => void;
   onJumpLastFill: () => void;
   onSelectOrder: (orderId: number | null) => void;
+  scope: TradeScope;
+  onScopeChange: (scope: TradeScope) => void;
 }) {
   const scopeKey = `${jobId ?? ""}|${dayData?.date ?? ""}`;
   const [playback, setPlayback] = useState<{
@@ -139,17 +164,22 @@ export function ReviewPanel({
     return () => window.clearInterval(timer);
   }, [dayData, playing, scopeKey, speed]);
 
-  const frame = useMemo(() => {
-    const bars = dayData?.bars ?? [];
-    const events = dayData?.events ?? [];
-    return playbackFrame(bars, events, cursor);
-  }, [cursor, dayData]);
+  const hasLegEvents = dayData?.legEvents !== undefined;
+  const activeScope = hasLegEvents ? scope : "portfolio";
+  const events = activeScope === "legs" ? dayData?.legEvents : dayData?.events;
+  const showLegLabels =
+    hasLegEvents || events?.some((event) => event.legId || event.legName);
+  const frame = useMemo(
+    () => playbackFrame(dayData?.bars ?? [], events ?? [], cursor),
+    [cursor, dayData, events],
+  );
 
   const filteredEvents = useMemo(() => {
-    const all = dayData?.events ?? [];
-    if (filter === "all") return all;
-    return all.filter((event) => event.kind === filter);
-  }, [dayData, filter]);
+    const current = events ?? [];
+    return filter === "all"
+      ? current
+      : current.filter((event) => event.kind === filter);
+  }, [events, filter]);
 
   const barsCount = dayData?.bars.length ?? 0;
   const cursorBar =
@@ -347,6 +377,14 @@ export function ReviewPanel({
       </div>
 
       <div className="pane-bar">
+        {hasLegEvents && (
+          <TradeScopeControl
+            scope={activeScope}
+            onChange={onScopeChange}
+            label="复盘事件来源"
+            labels={{ portfolio: "组合事件", legs: "分腿事件" }}
+          />
+        )}
         <div className="seg-group" role="group" aria-label="订单事件筛选">
           <button
             type="button"
@@ -354,7 +392,7 @@ export function ReviewPanel({
             aria-pressed={filter === "all"}
             onClick={() => setFilter("all")}
           >
-            全部 ({dayData?.events.length ?? 0})
+            全部 ({events?.length ?? 0})
           </button>
           <button
             type="button"
@@ -362,8 +400,7 @@ export function ReviewPanel({
             aria-pressed={filter === "fill"}
             onClick={() => setFilter("fill")}
           >
-            成交 (
-            {(dayData?.events ?? []).filter((e) => e.kind === "fill").length})
+            成交 ({(events ?? []).filter((e) => e.kind === "fill").length})
           </button>
           <button
             type="button"
@@ -371,8 +408,7 @@ export function ReviewPanel({
             aria-pressed={filter === "cancel"}
             onClick={() => setFilter("cancel")}
           >
-            撤单 (
-            {(dayData?.events ?? []).filter((e) => e.kind === "cancel").length})
+            撤单 ({(events ?? []).filter((e) => e.kind === "cancel").length})
           </button>
         </div>
       </div>
@@ -385,6 +421,7 @@ export function ReviewPanel({
                 <th>时间（ET）</th>
                 <th>事件</th>
                 <th>方向</th>
+                {showLegLabels && <th>策略腿</th>}
                 <th>价格</th>
                 <th>股数</th>
               </tr>
@@ -392,7 +429,7 @@ export function ReviewPanel({
             <tbody>
               {filteredEvents.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="muted">
+                  <td colSpan={showLegLabels ? 6 : 5} className="muted">
                     当日无匹配订单事件。
                   </td>
                 </tr>
@@ -417,6 +454,9 @@ export function ReviewPanel({
                       <td className={event.side === "BUY" ? "up" : "down"}>
                         {event.side}
                       </td>
+                      {showLegLabels && (
+                        <td>{event.legName ?? event.legId ?? "—"}</td>
+                      )}
                       <td className="num">{price2(event.price)}</td>
                       <td className="num">{shares(event.quantity)}</td>
                     </tr>
@@ -427,7 +467,7 @@ export function ReviewPanel({
           </table>
         </div>
         <FillDetail
-          events={dayData?.events ?? []}
+          events={events ?? []}
           bars={dayData?.bars ?? []}
           selected={selected}
         />

@@ -16,9 +16,9 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   etWallClockAsUtc,
+  positionLabel,
   price2,
   reviewStamp,
-  shares,
   signedMoney,
 } from "../../lib/time";
 import type { Bar, ChartFill, OverviewDay, TradeEvent } from "./types";
@@ -189,7 +189,7 @@ export function MainKlineChart({
         lineType: LineType.WithSteps,
         priceFormat: {
           type: "custom",
-          formatter: (v: number) => `${Math.round(v)}`,
+          formatter: positionLabel,
         },
       },
       1,
@@ -390,7 +390,9 @@ export function MainKlineChart({
           ) : null}
           <span className="ohlc-kv">
             <em>持仓</em>
-            <b className="num">{shares(activeBar.position)} 股</b>
+            <b className="num" data-testid="chart-position">
+              {positionLabel(activeBar.position)}
+            </b>
           </span>
           {activeBar.pnlB !== undefined ? (
             <span className="ohlc-kv">
@@ -692,6 +694,7 @@ export function ReviewChart({
         color: TV_THEME.benchmark,
         lineWidth: 2,
         lineType: LineType.WithSteps,
+        priceFormat: { type: "custom", formatter: positionLabel },
       },
       1,
     );

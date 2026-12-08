@@ -13,6 +13,8 @@ if TYPE_CHECKING:
     from backtest.strategies.schemas import RunConfig
 
 type Side = Literal["BUY", "SELL"]
+type Direction = Literal["long", "short"]
+type LegRole = Literal["base", "overlay"]
 type EventKind = Literal["submit", "fill", "cancel"]
 type ReasonCode = Literal[
     "HOLD_ENTRY",
@@ -36,6 +38,13 @@ type ReasonCode = Literal[
     "T_SELL_FILL",
     "EOD_CANCEL",
     "EOD_FLATTEN",
+    "INSUFFICIENT_MARGIN",
+    "COMPOSITE_NET_FILL",
+    "T_ENTRY_SUBMIT",
+    "T_ENTRY_FILL",
+    "T_ENTRY_EXPIRE",
+    "T_GATE_CANCEL",
+    "ENTRY_GATE_CANCEL",
 ]
 type ErrorCode = Literal[
     "VALIDATION_ERROR", "DATA_INSUFFICIENT", "INSUFFICIENT_CAPITAL", "ENGINE_ERROR"
@@ -65,6 +74,8 @@ class Event:
     reason: str
     fee: float | None = None
     realized_pnl: float | None = None
+    leg_id: str | None = None
+    leg_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +84,22 @@ class BarState:
     position: int
     pnl_a: float
     pnl_b: float
+    borrow_fees: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class LegState:
+    id: str
+    name: str
+    role: LegRole
+    direction: Direction
+    position: int
+    net_pnl: float
+    realized_pnl: float
+    total_fees: float
+    fills: int
+    closed: int
+    wins: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +107,8 @@ class DayResult:
     date: date
     bars: tuple[BarState, ...]
     events: tuple[Event, ...]
+    leg_events: tuple[Event, ...] = ()
+    legs: tuple[LegState, ...] | None = None
 
 
 type Simulation = Iterator[tuple[BarState, DayResult | None]]
@@ -90,8 +119,10 @@ class BenchmarkInfo:
     position: int
     price: float
     cost: float
+    same_base: bool = False
 
     def pnl(self, close: float) -> float:
+        # For a short, cost stores the negative of the net sale proceeds.
         return self.position * close - self.cost
 
 
@@ -126,6 +157,11 @@ def prepare_window(snapshot: Snapshot, config: RunConfig) -> RunWindow:
     definition = strategies()[config.strategy.id]
     if snapshot.period not in definition.periods:
         raise BacktestError("VALIDATION_ERROR", definition.period_error)
+    period_error = definition.parameter_period_error(
+        config.strategy.params, snapshot.period
+    )
+    if period_error is not None:
+        raise BacktestError("VALIDATION_ERROR", period_error)
     if any(
         earlier.ts_close >= later.ts_close or earlier.trading_date > later.trading_date
         for earlier, later in zip(snapshot.bars, snapshot.bars[1:])

@@ -2,6 +2,7 @@ import {
   drawdownPercent,
   money,
   percent,
+  positionLabel,
   shares,
   signedMoney,
   tone,
@@ -68,18 +69,71 @@ export function MetricsBar({
 
         <div className="kpi-cell">
           <span className="kpi-label">期末持仓</span>
-          <strong className="kpi-value num">
-            {metrics.openPosition.quantity > 0
-              ? `${shares(metrics.openPosition.quantity)} 股`
-              : "空仓"}
+          <strong className="kpi-value num" data-testid="open-position">
+            {positionLabel(metrics.openPosition.quantity)}
           </strong>
           <span className="kpi-sub num">
-            {metrics.openPosition.quantity > 0
-              ? `浮盈 ${signedMoney(metrics.openPosition.unrealizedPnl)}`
+            {metrics.openPosition.quantity !== 0
+              ? `${metrics.openPosition.unrealizedPnl < 0 ? "浮亏" : "浮盈"} ${signedMoney(metrics.openPosition.unrealizedPnl)}`
               : `总费用 ${money(metrics.totalFees)}`}
           </span>
         </div>
       </div>
+
+      {metrics.legs?.length ? (
+        <div className="leg-attribution scroll" tabIndex={0}>
+          <table>
+            <caption>分腿收益归因</caption>
+            <thead>
+              <tr>
+                {[
+                  "策略腿",
+                  "角色",
+                  "多空",
+                  "净盈亏",
+                  "已实现",
+                  "未实现",
+                  "总费用",
+                  "成交数",
+                  "已平 / 胜率",
+                  "期末持仓",
+                ].map((label) => (
+                  <th key={label} scope="col">
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {metrics.legs.map((leg) => (
+                <tr key={leg.id}>
+                  <th scope="row" title={leg.id}>
+                    {leg.name}
+                  </th>
+                  <td>{leg.role === "base" ? "底仓" : "叠加增强"}</td>
+                  <td>{leg.direction === "short" ? "做空" : "做多"}</td>
+                  {[leg.netPnl, leg.realizedPnl, leg.unrealizedPnl].map(
+                    (pnl, index) => (
+                      <td className={`num ${tone(pnl)}`} key={index}>
+                        {signedMoney(pnl)}
+                      </td>
+                    ),
+                  )}
+                  <td className="num">{money(leg.totalFees)}</td>
+                  <td className="num">{leg.fills}</td>
+                  <td className="num">
+                    {leg.closed} /{" "}
+                    {percent(leg.closed ? leg.wins / leg.closed : null)}
+                  </td>
+                  <td className="num">
+                    {positionLabel(leg.openPosition.quantity)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
 
       <div className="meta-strip" data-testid="metrics-meta">
         {metrics.realizedPnl !== undefined ? (

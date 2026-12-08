@@ -34,6 +34,7 @@ import type {
   OverviewDay,
   SavedStrategyItem,
   SummaryDocument,
+  TradeScope,
   UploadItem,
   WatchlistImportResponse,
   WatchlistItem,
@@ -90,6 +91,9 @@ export function Workbench() {
     initialDay || initialEvent ? "review" : "trades",
   );
 
+  const [tradeScope, setTradeScope] = useState<TradeScope>(
+    searchParams.get("events") === "legs" ? "legs" : "portfolio",
+  );
   const [day, setDay] = useState<string | null>(initialDay);
   const [selected, setSelected] = useState<number | null>(
     initialEvent && /^\d+$/.test(initialEvent) ? Number(initialEvent) : null,
@@ -262,7 +266,10 @@ export function Workbench() {
   });
 
   const effectiveSelected = useMemo(() => {
-    const events = dayQuery.data?.events ?? [];
+    const events =
+      (tradeScope === "legs" ? dayQuery.data?.legEvents : undefined) ??
+      dayQuery.data?.events ??
+      [];
     if (
       selected !== null &&
       events.some((event) => event.orderId === selected)
@@ -275,7 +282,7 @@ export function Workbench() {
       }
     }
     return null;
-  }, [dayQuery.data?.events, selected]);
+  }, [dayQuery.data, selected, tradeScope]);
 
   useEffect(() => {
     if (!me.isSuccess || (jobId && job.isPending)) return;
@@ -289,6 +296,7 @@ export function Workbench() {
     }
     const next = new URLSearchParams();
     if (jobId) next.set("run", jobId);
+    if (jobId && tradeScope === "legs") next.set("events", "legs");
     if (activeDay) next.set("day", activeDay);
     if (effectiveSelected !== null)
       next.set("event", String(effectiveSelected));
@@ -307,6 +315,7 @@ export function Workbench() {
     searchParams,
     setSearchParams,
     summary.isPending,
+    tradeScope,
   ]);
 
   const currentSide = useMemo(
@@ -354,6 +363,12 @@ export function Workbench() {
 
   function handleSelectDay(nextDay: string) {
     setDay(nextDay);
+    setSelected(null);
+  }
+
+  function handleTradeScope(next: TradeScope) {
+    if (next === tradeScope) return;
+    setTradeScope(next);
     setSelected(null);
   }
 
@@ -436,6 +451,7 @@ export function Workbench() {
         }),
       });
       setSelectedJobId(created.id);
+      setTradeScope("portfolio");
       setClearedSelection(false);
       setDay(null);
       setSelected(null);
@@ -636,6 +652,7 @@ export function Workbench() {
         method: "POST",
       });
       setSelectedJobId(created.id);
+      setTradeScope("portfolio");
       setClearedSelection(false);
       setDay(null);
       setSelected(null);
@@ -680,6 +697,7 @@ export function Workbench() {
 
   function openJob(id: string) {
     setSelectedJobId(id);
+    setTradeScope("portfolio");
     setClearedSelection(false);
     setDay(null);
     setSelected(null);
@@ -712,6 +730,7 @@ export function Workbench() {
     const days = overview.data;
     if (lastFill && days && days[lastFill.day]) {
       setDay(days[lastFill.day].date);
+      setTradeScope("portfolio");
       const fills = chartQuery.data?.fills ?? [];
       const latest = fills.length > 0 ? fills[fills.length - 1] : null;
       setSelected(latest ? latest.orderId : null);
@@ -755,6 +774,8 @@ export function Workbench() {
   const isAdmin = me.data?.role === "admin";
   const chartData = chartQuery.data;
   const chartFills = chartData?.fills ?? [];
+  const markerFills =
+    (tradeScope === "legs" ? chartData?.legFills : undefined) ?? chartFills;
   const activeSymbol =
     summary.data?.meta?.data?.symbol ?? job.data?.symbol ?? form.symbol;
   const activeStrategyLabel = strategyDisplayName(catalog, form.strategyId);
@@ -1218,7 +1239,7 @@ export function Workbench() {
                             symbol={activeSymbol}
                             resolution={chartData.resolution}
                             bars={chartData.bars}
-                            fills={chartData.fills}
+                            fills={markerFills}
                             selectedOrder={selected}
                             showVolume={showVolume}
                             showPosition={showPosition}
@@ -1319,6 +1340,9 @@ export function Workbench() {
                       {testerTab === "trades" ? (
                         <TradesTable
                           fills={chartFills}
+                          legFills={chartData?.legFills}
+                          scope={tradeScope}
+                          onScopeChange={handleTradeScope}
                           selectedOrder={selected}
                           onSelectTrade={(tradeDate, orderId) => {
                             handleSelectTrade(tradeDate, orderId);
@@ -1344,6 +1368,8 @@ export function Workbench() {
                           onJumpWorstDay={jumpToWorstDay}
                           onJumpLastFill={jumpToLastFill}
                           onSelectOrder={setSelected}
+                          scope={tradeScope}
+                          onScopeChange={handleTradeScope}
                         />
                       ) : (
                         <HistoryPanel
