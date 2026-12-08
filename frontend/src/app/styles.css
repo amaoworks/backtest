@@ -542,7 +542,7 @@ button:disabled,
 
 .launch-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin-top: 6px;
 }
@@ -1558,6 +1558,11 @@ tbody tr.future {
   gap: 8px;
 }
 
+.preset-header-actions {
+  justify-content: flex-end;
+  column-gap: 10px;
+}
+
 .preset-list {
   display: grid;
   gap: 5px;
@@ -1590,7 +1595,8 @@ tbody tr.future {
   display: grid;
   gap: 2px;
   text-align: left;
-  justify-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
 }
 
 .preset-card-main:hover:not(:disabled) {
@@ -1598,11 +1604,34 @@ tbody tr.future {
 }
 
 .preset-card-head {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 3px 6px;
   font-size: 12px;
   color: var(--text-bright);
+}
+
+.preset-card-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preset-card-tags,
+.preset-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.preset-card-actions {
+  flex-shrink: 0;
+}
+
+.preset-card-actions .btn-small {
+  padding-inline: 5px;
+  font-size: 11px;
 }
 
 .preset-card-meta,
@@ -2125,6 +2154,221 @@ tbody tr.future {
   border-top: 1px solid var(--line);
 }
 
+/* Strategy Plaza */
+.plaza-layout {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  padding: 24px clamp(16px, 3vw, 48px) 36px;
+  background: var(--canvas);
+}
+
+.plaza-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.plaza-header h2 {
+  font-size: 24px;
+  font-weight: 650;
+}
+
+.plaza-header p {
+  margin-top: 5px;
+  color: var(--muted);
+}
+
+.plaza-header button,
+.plaza-publish-box button[type="submit"] {
+  min-height: 32px;
+}
+
+.plaza-status {
+  border-color: rgba(41, 98, 255, 0.45);
+  background: var(--accent-soft);
+  color: #a9cfff;
+}
+
+.plaza-filters,
+.plaza-publish-box {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.plaza-filters {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 150px 120px auto auto;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px;
+}
+
+.plaza-filters input,
+.plaza-filters select {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  background: var(--elevated);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--text-bright);
+}
+
+.plaza-filters .seg-btn {
+  flex: 1;
+}
+
+.plaza-publish-box {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 14px;
+}
+
+.plaza-publish-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 10px;
+  width: 100%;
+}
+
+.plaza-preview {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--canvas);
+  overflow-wrap: anywhere;
+}
+
+.plaza-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+}
+
+.plaza-card {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.plaza-card-head {
+  display: grid;
+  gap: 6px;
+}
+
+.plaza-card-head strong {
+  color: var(--text-bright);
+  font-size: 15px;
+}
+
+.plaza-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.plaza-tags .tag {
+  font-family: inherit;
+  color: var(--text);
+}
+
+.plaza-tags .num {
+  font-family: var(--mono);
+}
+
+.plaza-tags .tag-accent {
+  color: #82b4fa;
+}
+
+.plaza-tags .tag-mint {
+  color: var(--bull);
+}
+
+.plaza-summary,
+.plaza-meta,
+.plaza-description {
+  font-size: 12px;
+}
+
+.plaza-meta,
+.plaza-description {
+  color: var(--muted);
+}
+
+.plaza-description {
+  white-space: pre-wrap;
+}
+
+.plaza-params-detail {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--canvas);
+  font-size: 12px;
+}
+
+.plaza-params-detail summary {
+  color: #82b4fa;
+  cursor: pointer;
+}
+
+.plaza-params-detail ul {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 2px;
+  padding-inline-start: 18px;
+}
+
+.plaza-card-footer {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.plaza-card-stats {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.plaza-card-actions button {
+  min-height: 28px;
+}
+
+.plaza-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 32px 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+  color: var(--muted);
+}
+
 /* Responsive */
 @media (max-width: 1120px) {
   .dock-grid {
@@ -2147,6 +2391,15 @@ tbody tr.future {
   .rule-risk-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .plaza-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plaza-filters {
+    grid-template-columns: minmax(0, 1fr) repeat(2, minmax(110px, 150px));
+  }
+  .plaza-filters .seg-group {
+    justify-self: start;
+  }
 }
 
 @media (max-width: 760px) {
@@ -2155,14 +2408,42 @@ tbody tr.future {
     padding: 8px 10px;
     flex-wrap: wrap;
   }
+  .topbar-left {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
   .primary-nav {
     height: 36px;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .nav-tab {
+    padding-inline: 7px;
   }
   .launch-actions {
     grid-template-columns: minmax(0, 1fr);
   }
   .event-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .plaza-layout {
+    padding: 16px 10px 24px;
+  }
+  .plaza-grid,
+  .plaza-publish-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plaza-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plaza-filters input {
+    grid-column: 1 / -1;
+  }
+  .plaza-filters .seg-group {
+    width: 100%;
+  }
+  .plaza-filters .seg-btn {
+    padding-inline: 4px;
   }
   .chart-kline,
   .chart-overview {

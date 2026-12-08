@@ -18,12 +18,18 @@ import {
   type SetupInput,
   type StrategySchema,
 } from "../../lib/form";
+import {
+  buildPlazaQuery,
+  plazaItemToJobConfig,
+  type PlazaFilters,
+} from "../../lib/plaza";
 import { MainKlineChart, OverviewChart } from "./charts";
 import { FutuAdminModal } from "./FutuAdminModal";
 import { HistoryPanel } from "./HistoryPanel";
 import { MetricsBar } from "./MetricsBar";
 import { ReviewPanel } from "./ReviewPanel";
 import { SetupPanel, type SetupTab, type UploadMeta } from "./SetupPanel";
+import { StrategyPlaza } from "./StrategyPlaza";
 import { StrategyStudio } from "./StrategyStudio";
 import { TradesTable } from "./TradesTable";
 import type {
@@ -32,6 +38,9 @@ import type {
   DayPayload,
   JobView,
   OverviewDay,
+  PlazaImportResponse,
+  PlazaListResponse,
+  PlazaStrategyItem,
   SavedStrategyItem,
   SummaryDocument,
   TradeScope,
@@ -40,7 +49,7 @@ import type {
   WatchlistItem,
 } from "./types";
 
-type WorkspaceView = "chart" | "studio" | "history";
+type WorkspaceView = "chart" | "studio" | "plaza" | "history";
 type ChartMode = "kline" | "pnl" | "delta" | "draw";
 type TesterTab = "trades" | "review" | "history";
 
@@ -69,6 +78,7 @@ export function Workbench() {
   const initialEvent = searchParams.get("event");
 
   const [view, setView] = useState<WorkspaceView>("chart");
+  const [plazaFilters, setPlazaFilters] = useState<PlazaFilters>({});
   const [setupTab, setSetupTab] = useState<SetupTab>("market");
   const [inspectorOpen, setInspectorOpen] = useState(true);
 
@@ -132,6 +142,21 @@ export function Workbench() {
     queryFn: () => api<{ items: SavedStrategyItem[] }>("/api/saved-strategies"),
     enabled: me.isSuccess,
   });
+
+  const plazaBasePath = buildPlazaQuery({});
+  const plazaPath = buildPlazaQuery(plazaFilters);
+  const unfilteredPlaza = useQuery({
+    queryKey: ["strategy-plaza", plazaBasePath],
+    queryFn: ({ signal }) => api<PlazaListResponse>(plazaBasePath, { signal }),
+    enabled: me.isSuccess,
+  });
+  const filteredPlaza = useQuery({
+    queryKey: ["strategy-plaza", plazaPath],
+    queryFn: ({ signal }) => api<PlazaListResponse>(plazaPath, { signal }),
+    enabled: me.isSuccess && view === "plaza" && plazaPath !== plazaBasePath,
+  });
+  const plaza = plazaPath === plazaBasePath ? unfilteredPlaza : filteredPlaza;
+  const plazaCount = unfilteredPlaza.data?.total ?? 0;
 
   const watchlist = useQuery({
     queryKey: ["watchlist"],
@@ -563,7 +588,10 @@ export function Workbench() {
     }
   }
 
-  function applyStrategy(preset: SavedStrategyItem) {
+  function applyStrategy(
+    preset: SavedStrategyItem,
+    feedback = `已载入策略「${preset.name}」`,
+  ) {
     setForm((current) =>
       setupFromJobConfig(
         current,
@@ -580,7 +608,105 @@ export function Workbench() {
     );
     setActivePresetId(preset.id);
     setFieldError(null);
-    setMessage(`已载入策略「${preset.name}」`);
+    setMessage(feedback);
+  }
+
+  function openPlaza() {
+    if (view !== "plaza") setMessage("");
+    setView("plaza");
+  }
+
+  async function refreshPlazaAndPresets() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["strategy-plaza"] }),
+      queryClient.invalidateQueries({ queryKey: ["saved-strategies"] }),
+    ]);
+  }
+
+  async function shareSavedStrategy(preset: SavedStrategyItem) {
+    try {
+      const item = await api<PlazaStrategyItem>(plazaBasePath, {
+        method: "POST",
+        body: JSON.stringify({ source_preset_id: preset.id }),
+      });
+      setMessage(
+        `已${preset.shared_id ? "同步" : "分享"}「${item.name}」到策略广场`,
+      );
+      await refreshPlazaAndPresets();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "分享策略失败");
+    }
+  }
+
+  async function publishCurrentStrategy(name: string, description: string) {
+    try {
+      const item = await api<PlazaStrategyItem>(plazaBasePath, {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          description: description || null,
+          period,
+          capital: form.capital,
+          fee_bps: form.feeBps,
+          slippage_bps: form.slippageBps,
+          strategy: {
+            id: form.strategyId,
+            params: strategyParams(form, definition),
+          },
+        }),
+      });
+      setMessage(`已发布「${item.name}」到策略广场`);
+      await refreshPlazaAndPresets();
+      return true;
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "发布策略失败");
+      return false;
+    }
+  }
+
+  async function importPlazaStrategy(item: PlazaStrategyItem) {
+    try {
+      const result = await api<PlazaImportResponse>(
+        `${plazaBasePath}/${encodeURIComponent(item.id)}/import`,
+        { method: "POST" },
+      );
+      applyStrategy(
+        result.preset,
+        `已添加「${result.preset.name}」到已保存策略`,
+      );
+      await refreshPlazaAndPresets();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "添加策略失败");
+    }
+  }
+
+  function loadPlazaStrategy(item: PlazaStrategyItem) {
+    setForm((current) =>
+      setupFromJobConfig(
+        current,
+        plazaItemToJobConfig(item),
+        item.name,
+        catalog,
+      ),
+    );
+    setActivePresetId(null);
+    setFieldError(null);
+    setInspectorOpen(true);
+    setSetupTab("strategy");
+    setView("chart");
+    setMessage(`已从策略广场载入「${item.name}」`);
+  }
+
+  async function unshareStrategy(id: string) {
+    try {
+      await api(`${plazaBasePath}/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      setMessage("已取消分享策略");
+      await refreshPlazaAndPresets();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "取消分享失败");
+    }
   }
 
   async function deleteStrategy(id: string) {
@@ -588,7 +714,7 @@ export function Workbench() {
       await api(`/api/saved-strategies/${id}`, { method: "DELETE" });
       if (activePresetId === id) setActivePresetId(null);
       setMessage("已删除保存的策略");
-      await queryClient.invalidateQueries({ queryKey: ["saved-strategies"] });
+      await refreshPlazaAndPresets();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "删除策略失败");
     }
@@ -815,6 +941,17 @@ export function Workbench() {
             </button>
             <button
               type="button"
+              className={`nav-tab ${view === "plaza" ? "active" : ""}`}
+              aria-current={view === "plaza" ? "page" : undefined}
+              onClick={openPlaza}
+            >
+              策略广场
+              {plazaCount > 0 ? (
+                <span className="nav-count">{plazaCount}</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
               className={`nav-tab ${view === "history" ? "active" : ""}`}
               aria-current={view === "history" ? "page" : undefined}
               onClick={() => setView("history")}
@@ -965,6 +1102,7 @@ export function Workbench() {
             savedStrategies={savedStrategies.data?.items ?? []}
             activePresetId={activePresetId}
             fieldError={fieldError}
+            message={message}
             submitting={submitting}
             onChange={(next) => {
               setForm(next);
@@ -974,7 +1112,32 @@ export function Workbench() {
             onUpdateStrategy={updateStrategy}
             onApplyStrategy={applyStrategy}
             onDeleteStrategy={deleteStrategy}
+            onShareStrategy={shareSavedStrategy}
+            onUnshareStrategy={unshareStrategy}
+            onOpenPlaza={openPlaza}
             onRunAndInspect={() => void submit()}
+          />
+        ) : view === "plaza" ? (
+          <StrategyPlaza
+            form={form}
+            strategies={catalog}
+            initialDescription={
+              savedStrategies.data?.items.find(
+                (item) => item.id === activePresetId,
+              )?.description
+            }
+            filters={plazaFilters}
+            onFiltersChange={setPlazaFilters}
+            listing={plaza.data}
+            loading={plaza.isPending}
+            listError={
+              plaza.isError ? "加载策略广场失败，请刷新后重试。" : null
+            }
+            message={message}
+            onPublish={publishCurrentStrategy}
+            onImport={importPlazaStrategy}
+            onLoad={loadPlazaStrategy}
+            onUnshare={unshareStrategy}
           />
         ) : view === "history" ? (
           <div className="history-full">
@@ -1070,6 +1233,14 @@ export function Workbench() {
                         <span>
                           双均线、RSI 回归、布林带、唐奇安突破、定投与日内做 T
                         </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="launch-card"
+                        onClick={openPlaza}
+                      >
+                        <strong>策略广场</strong>
+                        <span>浏览团队分享的策略方案，直接载入回测</span>
                       </button>
                     </div>
 
@@ -1443,6 +1614,9 @@ export function Workbench() {
                 onUpdateStrategy={updateStrategy}
                 onApplyStrategy={applyStrategy}
                 onDeleteStrategy={deleteStrategy}
+                onShareStrategy={shareSavedStrategy}
+                onUnshareStrategy={unshareStrategy}
+                onOpenPlaza={openPlaza}
                 onCancelJob={(id) => void cancelJob(id)}
                 onRerunJob={(id) => void rerunJob(id)}
               />

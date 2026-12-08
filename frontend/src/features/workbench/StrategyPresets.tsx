@@ -18,6 +18,9 @@ export function StrategyPresets({
   onUpdateExisting,
   onApply,
   onDelete,
+  onShare,
+  onUnshare,
+  onOpenPlaza,
 }: {
   form: SetupInput;
   strategies: StrategySchema[];
@@ -32,11 +35,15 @@ export function StrategyPresets({
   ) => Promise<void>;
   onApply: (preset: SavedStrategyItem) => void;
   onDelete: (id: string) => Promise<void>;
+  onShare: (preset: SavedStrategyItem) => Promise<void>;
+  onUnshare: (sharedId: string) => Promise<void>;
+  onOpenPlaza?: () => void;
 }) {
   const [saveOpen, setSaveOpen] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
+  const [actionPending, setActionPending] = useState(false);
 
   const activePreset = presets.find((item) => item.id === activePresetId);
 
@@ -70,20 +77,36 @@ export function StrategyPresets({
     }
   }
 
+  async function runPresetAction(action: () => Promise<void>) {
+    setActionPending(true);
+    try {
+      await action();
+    } finally {
+      setActionPending(false);
+    }
+  }
+
   return (
     <div className="presets-block">
       <div className="field-head">
         <span className="subline">
           已保存策略{presets.length > 0 ? ` (${presets.length})` : ""}
         </span>
-        <button
-          type="button"
-          className="link-btn"
-          disabled={disabled}
-          onClick={openSaveBox}
-        >
-          {saveOpen ? "取消保存" : "保存当前策略"}
-        </button>
+        <div className="toolbar preset-header-actions">
+          {onOpenPlaza ? (
+            <button type="button" className="link-btn" onClick={onOpenPlaza}>
+              策略广场 <span aria-hidden="true">↗</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="link-btn"
+            disabled={disabled}
+            onClick={openSaveBox}
+          >
+            {saveOpen ? "取消保存" : "保存当前策略"}
+          </button>
+        </div>
       </div>
 
       {saveOpen ? (
@@ -133,6 +156,7 @@ export function StrategyPresets({
             );
             const summary = presetSummary(definition, preset.params);
             const isActive = preset.id === activePresetId;
+            const sharedId = preset.shared_id;
             return (
               <div
                 key={preset.id}
@@ -144,8 +168,13 @@ export function StrategyPresets({
                   onClick={() => onApply(preset)}
                 >
                   <span className="preset-card-head">
-                    <strong>{preset.name}</strong>
-                    <span className="tag">{preset.period}</span>
+                    <strong title={preset.name}>{preset.name}</strong>
+                    <span className="preset-card-tags">
+                      <span className="tag">{preset.period}</span>
+                      {sharedId ? (
+                        <span className="tag tag-accent">已分享</span>
+                      ) : null}
+                    </span>
                   </span>
                   <span className="preset-card-meta">
                     {strategyDisplayName(strategies, preset.strategy_id)}
@@ -157,14 +186,45 @@ export function StrategyPresets({
                     </span>
                   ) : null}
                 </button>
-                <button
-                  type="button"
-                  className="chip-remove"
-                  aria-label={`删除方案 ${preset.name}`}
-                  onClick={() => void onDelete(preset.id)}
-                >
-                  ×
-                </button>
+                <div className="preset-card-actions">
+                  <button
+                    type="button"
+                    className="btn-small"
+                    aria-label={`${sharedId ? "同步分享方案" : "分享方案"} ${preset.name}`}
+                    title={
+                      sharedId ? "将当前已保存配置同步到策略广场" : undefined
+                    }
+                    disabled={actionPending}
+                    onClick={() => void runPresetAction(() => onShare(preset))}
+                  >
+                    {sharedId ? "同步" : "分享"}
+                  </button>
+                  {sharedId ? (
+                    <button
+                      type="button"
+                      className="btn-small"
+                      aria-label={`取消分享方案 ${preset.name}`}
+                      title="从策略广场撤回分享"
+                      disabled={actionPending}
+                      onClick={() =>
+                        void runPresetAction(() => onUnshare(sharedId))
+                      }
+                    >
+                      撤回
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="chip-remove"
+                    aria-label={`删除方案 ${preset.name}`}
+                    disabled={actionPending}
+                    onClick={() =>
+                      void runPresetAction(() => onDelete(preset.id))
+                    }
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
             );
           })}

@@ -125,6 +125,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/strategy-plaza": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Plaza Strategies */
+        get: operations["listPlazaStrategies"];
+        put?: never;
+        /** Share Plaza Strategy */
+        post: operations["sharePlazaStrategy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/strategy-plaza/{share_id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Plaza Strategy */
+        post: operations["importPlazaStrategy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/strategy-plaza/{share_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Plaza Strategy */
+        delete: operations["deletePlazaStrategy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/symbols": {
         parameters: {
             query?: never;
@@ -1199,6 +1251,80 @@ export interface components {
             /** Period */
             period: number;
         };
+        /** PlazaDeleteOut */
+        PlazaDeleteOut: {
+            /** Deleted */
+            deleted: boolean;
+        };
+        /** PlazaImportOut */
+        PlazaImportOut: {
+            preset: components["schemas"]["SavedStrategyOut"];
+            item: components["schemas"]["PlazaItemOut"];
+            /** Already Imported */
+            already_imported: boolean;
+        };
+        /** PlazaItemOut */
+        PlazaItemOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string | null;
+            /** Strategy Id */
+            strategy_id: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            period: components["schemas"]["Period"];
+            /** Capital */
+            capital: number;
+            /** Fee Bps */
+            fee_bps: number;
+            /** Slippage Bps */
+            slippage_bps: number;
+            /** Created At */
+            created_at: string | null;
+            /** Updated At */
+            updated_at: string | null;
+            /** Author Name */
+            author_name: string;
+            /** Is Mine */
+            is_mine: boolean;
+            /** Can Delete */
+            can_delete: boolean;
+            /** Imports Count */
+            imports_count: number;
+            /** Source Preset Id */
+            source_preset_id: string | null;
+            /** Imported Preset Id */
+            imported_preset_id: string | null;
+        };
+        /** PlazaListOut */
+        PlazaListOut: {
+            /** Items */
+            items: components["schemas"]["PlazaItemOut"][];
+            /** Total */
+            total: number;
+        };
+        /** PlazaShareIn */
+        PlazaShareIn: {
+            /** Source Preset Id */
+            source_preset_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+            strategy?: components["schemas"]["Strategy"] | null;
+            period?: components["schemas"]["Period"] | null;
+            /** Capital */
+            capital?: number | null;
+            /** Fee Bps */
+            fee_bps?: number | null;
+            /** Slippage Bps */
+            slippage_bps?: number | null;
+        };
         /** PriceIndicator */
         PriceIndicator: {
             /** Name */
@@ -1334,6 +1460,41 @@ export interface components {
              */
             slippage_bps: number;
             strategy: components["schemas"]["Strategy"];
+        };
+        /** SavedStrategyListOut */
+        SavedStrategyListOut: {
+            /** Items */
+            items: components["schemas"]["SavedStrategyOut"][];
+        };
+        /** SavedStrategyOut */
+        SavedStrategyOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string | null;
+            /** Strategy Id */
+            strategy_id: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            period: components["schemas"]["Period"];
+            /** Capital */
+            capital: number;
+            /** Fee Bps */
+            fee_bps: number;
+            /** Slippage Bps */
+            slippage_bps: number;
+            /** Created At */
+            created_at: string | null;
+            /** Updated At */
+            updated_at: string | null;
+            /** Shared Id */
+            shared_id: string | null;
+            /** Imported From Id */
+            imported_from_id: string | null;
         };
         /** ShareSizing */
         ShareSizing: {
@@ -1601,9 +1762,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SavedStrategyListOut"];
                 };
             };
         };
@@ -1627,9 +1786,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SavedStrategyOut"];
                 };
             };
             /** @description Validation Error */
@@ -1664,9 +1821,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SavedStrategyOut"];
                 };
             };
             /** @description Validation Error */
@@ -1700,6 +1855,137 @@ export interface operations {
                     "application/json": {
                         [key: string]: boolean;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listPlazaStrategies: {
+        parameters: {
+            query?: {
+                q?: string;
+                strategy_id?: string;
+                period?: string;
+                scope?: "all" | "mine";
+                sort?: "recent" | "popular";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlazaListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sharePlazaStrategy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlazaShareIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlazaItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    importPlazaStrategy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                share_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlazaImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deletePlazaStrategy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                share_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlazaDeleteOut"];
                 };
             };
             /** @description Validation Error */

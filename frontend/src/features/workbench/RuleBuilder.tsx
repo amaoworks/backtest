@@ -12,25 +12,12 @@ import {
   ruleTemplates,
   type Condition,
   type Group,
+  indicatorLabels,
   type Indicator,
   type Operand,
   type Rule,
   type RuleNode,
 } from "../../lib/ruleBuilder";
-
-const indicatorLabels: Record<Indicator["type"], string> = {
-  sma: "SMA 简单均线",
-  ema: "EMA 指数均线",
-  rsi: "RSI",
-  macd: "MACD",
-  bollinger: "布林带",
-  atr: "ATR",
-  highest: "此前 N 根最高价",
-  lowest: "此前 N 根最低价",
-  close: "收盘价",
-  open: "开盘价",
-  volume: "成交量",
-};
 
 const operators: Record<Condition["op"], string> = {
   ">": "大于 >",

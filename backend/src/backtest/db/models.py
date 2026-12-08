@@ -186,6 +186,7 @@ class SavedStrategy(Base):
 
     id: Mapped[str] = mapped_column(primary_key=True)
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    imported_from_id: Mapped[str | None] = mapped_column(default=None)
     name: Mapped[str]
     description: Mapped[str | None]
     strategy_id: Mapped[str]
@@ -194,6 +195,30 @@ class SavedStrategy(Base):
     capital: Mapped[float]
     fee_bps: Mapped[float]
     slippage_bps: Mapped[float]
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+
+class SharedStrategy(Base):
+    __tablename__ = "shared_strategies"
+    __table_args__ = (
+        Index("shared_strategies_updated", "updated_at"),
+        Index("shared_strategies_imports", "imports_count", "updated_at"),
+        Index("shared_strategies_author", "author_id", "updated_at"),
+    )
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    author_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    source_preset_id: Mapped[str | None] = mapped_column(default=None)
+    name: Mapped[str]
+    description: Mapped[str | None]
+    strategy_id: Mapped[str]
+    params_json: Mapped[str] = mapped_column(Text)
+    period: Mapped[str]
+    capital: Mapped[float]
+    fee_bps: Mapped[float]
+    slippage_bps: Mapped[float]
+    imports_count: Mapped[int] = mapped_column(default=0)
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
 

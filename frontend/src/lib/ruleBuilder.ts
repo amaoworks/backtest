@@ -8,6 +8,20 @@ export type Condition = components["schemas"]["RuleCondition"];
 export type Operand = components["schemas"]["Operand"];
 export type RuleNode = Group | Condition;
 
+export const indicatorLabels: Record<Indicator["type"], string> = {
+  sma: "SMA 简单均线",
+  ema: "EMA 指数均线",
+  rsi: "RSI",
+  macd: "MACD",
+  bollinger: "布林带",
+  atr: "ATR",
+  highest: "此前 N 根最高价",
+  lowest: "此前 N 根最低价",
+  close: "收盘价",
+  open: "开盘价",
+  volume: "成交量",
+};
+
 export function ruleLimits(schema: ParameterSchema) {
   return {
     indicators: schema.properties?.indicators?.maxItems ?? 16,

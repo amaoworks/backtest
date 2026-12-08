@@ -60,6 +60,7 @@ from backtest.db.models import (
     QuotePolicy,
     ResultRecord,
     SavedStrategy,
+    SharedStrategy,
     TiingoSetting,
     Upload,
     User,
@@ -74,7 +75,7 @@ from backtest.strategies.catalog import CatalogStrategy, strategy_catalog
 from backtest.strategies.registry import strategies as strategy_registry
 from backtest.strategies.schemas import Period, RunConfig, Strategy
 
-from .errors import ApiError
+from .errors import ApiError, validation_message
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -130,6 +131,66 @@ class SavedStrategyIn(BaseModel):
     fee_bps: Annotated[float, Field(ge=0, le=100)] = 1
     slippage_bps: Annotated[float, Field(ge=0, le=100)] = 2
     strategy: Strategy
+
+
+class StrategySnapshotOut(BaseModel):
+    id: str
+    name: str
+    description: str | None
+    strategy_id: str
+    params: dict[str, Any]
+    period: Period
+    capital: float
+    fee_bps: float
+    slippage_bps: float
+    created_at: str | None
+    updated_at: str | None
+
+
+class SavedStrategyOut(StrategySnapshotOut):
+    shared_id: str | None
+    imported_from_id: str | None
+
+
+class SavedStrategyListOut(BaseModel):
+    items: list[SavedStrategyOut]
+
+
+class PlazaShareIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_preset_id: str | None = None
+    name: Annotated[str | None, Field(max_length=48)] = None
+    description: Annotated[str | None, Field(max_length=200)] = None
+    strategy: Strategy | None = None
+    period: Period | None = None
+    capital: Annotated[float | None, Field(ge=1, le=1_000_000_000)] = None
+    fee_bps: Annotated[float | None, Field(ge=0, le=100)] = None
+    slippage_bps: Annotated[float | None, Field(ge=0, le=100)] = None
+
+
+class PlazaItemOut(StrategySnapshotOut):
+    author_name: str
+    is_mine: bool
+    can_delete: bool
+    imports_count: int
+    source_preset_id: str | None
+    imported_preset_id: str | None
+
+
+class PlazaListOut(BaseModel):
+    items: list[PlazaItemOut]
+    total: int
+
+
+class PlazaImportOut(BaseModel):
+    preset: SavedStrategyOut
+    item: PlazaItemOut
+    already_imported: bool
+
+
+class PlazaDeleteOut(BaseModel):
+    deleted: bool
 
 
 class AdminFutuConfigIn(BaseModel):
@@ -460,7 +521,7 @@ def strategies(request: Request) -> list[CatalogStrategy]:
     return strategy_catalog()
 
 
-def _public_saved_strategy(row: SavedStrategy) -> dict[str, object]:
+def _public_strategy_snapshot(row: SavedStrategy | SharedStrategy) -> dict[str, Any]:
     return {
         "id": row.id,
         "name": row.name,
@@ -476,6 +537,35 @@ def _public_saved_strategy(row: SavedStrategy) -> dict[str, object]:
     }
 
 
+def _public_saved_strategy(
+    row: SavedStrategy, *, shared_id: str | None = None
+) -> SavedStrategyOut:
+    return SavedStrategyOut(
+        **_public_strategy_snapshot(row),
+        shared_id=shared_id,
+        imported_from_id=row.imported_from_id,
+    )
+
+
+def _public_plaza_item(
+    row: SharedStrategy,
+    author: User | Principal,
+    user: Principal,
+    *,
+    imported_preset_id: str | None,
+) -> PlazaItemOut:
+    is_mine = row.author_id == user.id
+    return PlazaItemOut(
+        **_public_strategy_snapshot(row),
+        author_name=author.display_name or author.username or "量化用户",
+        is_mine=is_mine,
+        can_delete=is_mine or user.role == "admin",
+        imports_count=row.imports_count,
+        source_preset_id=row.source_preset_id if is_mine else None,
+        imported_preset_id=imported_preset_id,
+    )
+
+
 def _validate_strategy_period(strategy: Strategy, period: str) -> None:
     definition = strategy_registry()[strategy.id]
     error = (
@@ -485,6 +575,17 @@ def _validate_strategy_period(strategy: Strategy, period: str) -> None:
     )
     if error is not None:
         raise ApiError(422, "VALIDATION_ERROR", error, {"field": "period"})
+
+
+def _saved_strategy_validation_error(error: ValidationError) -> ApiError:
+    issue = error.errors()[0]
+    field = ".".join(str(part) for part in issue["loc"]) or "strategy"
+    return ApiError(
+        422,
+        "VALIDATION_ERROR",
+        validation_message(issue, "策略参数无效。"),
+        {"field": field},
+    )
 
 
 def _validate_saved_strategy(body: SavedStrategyIn) -> tuple[RunConfig, str]:
@@ -504,19 +605,80 @@ def _validate_saved_strategy(body: SavedStrategyIn) -> tuple[RunConfig, str]:
             }
         )
     except ValidationError as error:
-        message = "策略参数无效。"
-        field = "strategy"
-        if error.errors():
-            message = str(error.errors()[0].get("msg") or message)
-            loc = error.errors()[0].get("loc") or ()
-            field = ".".join(str(item) for item in loc)
-        raise ApiError(422, "VALIDATION_ERROR", message, {"field": field}) from error
+        raise _saved_strategy_validation_error(error) from error
     _validate_strategy_period(config.strategy, body.period)
     return config, name
 
 
+def _stored_strategy_input(
+    row: SavedStrategy | SharedStrategy, *, overrides: PlazaShareIn | None = None
+) -> SavedStrategyIn:
+    try:
+        params = json.loads(row.params_json)
+    except ValueError as error:
+        raise ApiError(
+            422, "VALIDATION_ERROR", "策略参数无效。", {"field": "strategy"}
+        ) from error
+    values = {
+        "name": row.name,
+        "description": row.description,
+        "strategy": {"id": row.strategy_id, "params": params},
+        "period": row.period,
+        "capital": row.capital,
+        "fee_bps": row.fee_bps,
+        "slippage_bps": row.slippage_bps,
+    }
+    if overrides is not None:
+        values.update(
+            overrides.model_dump(exclude={"source_preset_id"}, exclude_none=True)
+        )
+    try:
+        return SavedStrategyIn.model_validate(values)
+    except ValidationError as error:
+        raise _saved_strategy_validation_error(error) from error
+
+
+def _preset_share_id(session: Session, row: SavedStrategy) -> str | None:
+    return session.scalar(
+        select(SharedStrategy.id).where(
+            SharedStrategy.author_id == row.owner_id,
+            SharedStrategy.source_preset_id == row.id,
+        )
+    )
+
+
+def _owned_saved_strategy(
+    session: Session, owner_id: str, preset_id: str
+) -> SavedStrategy:
+    row = session.get(SavedStrategy, preset_id)
+    if row is None or row.owner_id != owner_id:
+        raise ApiError(404, "NOT_FOUND", "找不到该已保存策略。")
+    return row
+
+
+def _imported_preset(
+    session: Session, owner_id: str, share_id: str
+) -> SavedStrategy | None:
+    return session.scalar(
+        select(SavedStrategy).where(
+            SavedStrategy.owner_id == owner_id,
+            SavedStrategy.imported_from_id == share_id,
+        )
+    )
+
+
+def _check_saved_strategy_quota(session: Session, owner_id: str) -> None:
+    count = session.scalar(
+        select(func.count())
+        .select_from(SavedStrategy)
+        .where(SavedStrategy.owner_id == owner_id)
+    )
+    if int(count or 0) >= 100:
+        raise ApiError(429, "QUEUE_FULL", "保存的策略数量已达上限（100 个）。")
+
+
 @router.get("/api/saved-strategies", operation_id="listSavedStrategies")
-def list_saved_strategies(request: Request) -> dict[str, object]:
+def list_saved_strategies(request: Request) -> SavedStrategyListOut:
     user = principal(request)
     with session_scope(_factory(request)) as session:
         rows = session.scalars(
@@ -524,26 +686,34 @@ def list_saved_strategies(request: Request) -> dict[str, object]:
             .where(SavedStrategy.owner_id == user.id)
             .order_by(SavedStrategy.updated_at.desc(), SavedStrategy.id.desc())
         ).all()
-        return {"items": [_public_saved_strategy(row) for row in rows]}
+        shared_ids = {
+            preset_id: share_id
+            for preset_id, share_id in session.execute(
+                select(SharedStrategy.source_preset_id, SharedStrategy.id).where(
+                    SharedStrategy.author_id == user.id,
+                    SharedStrategy.source_preset_id.is_not(None),
+                )
+            )
+        }
+        return SavedStrategyListOut(
+            items=[
+                _public_saved_strategy(row, shared_id=shared_ids.get(row.id))
+                for row in rows
+            ]
+        )
 
 
 @router.post(
     "/api/saved-strategies", status_code=201, operation_id="createSavedStrategy"
 )
-def create_saved_strategy(body: SavedStrategyIn, request: Request) -> dict[str, object]:
+def create_saved_strategy(body: SavedStrategyIn, request: Request) -> SavedStrategyOut:
     user = principal(request)
     config, name = _validate_saved_strategy(body)
     now = utcnow()
     preset_id = new_id()
     params_dump = config.strategy.params.model_dump(mode="json")
-    with session_scope(_factory(request)) as session:
-        count = session.scalar(
-            select(func.count())
-            .select_from(SavedStrategy)
-            .where(SavedStrategy.owner_id == user.id)
-        )
-        if int(count or 0) >= 100:
-            raise ApiError(429, "QUEUE_FULL", "保存的策略数量已达上限（100 个）。")
+    with session_scope(_factory(request), immediate=True) as session:
+        _check_saved_strategy_quota(session, user.id)
         row = SavedStrategy(
             id=preset_id,
             owner_id=user.id,
@@ -573,14 +743,12 @@ def create_saved_strategy(body: SavedStrategyIn, request: Request) -> dict[str, 
 @router.put("/api/saved-strategies/{preset_id}", operation_id="updateSavedStrategy")
 def update_saved_strategy(
     preset_id: str, body: SavedStrategyIn, request: Request
-) -> dict[str, object]:
+) -> SavedStrategyOut:
     user = principal(request)
     config, name = _validate_saved_strategy(body)
     params_dump = config.strategy.params.model_dump(mode="json")
-    with session_scope(_factory(request)) as session:
-        row = session.get(SavedStrategy, preset_id)
-        if row is None or row.owner_id != user.id:
-            raise ApiError(404, "NOT_FOUND", "找不到该已保存策略。")
+    with session_scope(_factory(request), immediate=True) as session:
+        row = _owned_saved_strategy(session, user.id, preset_id)
         row.name = name
         row.description = body.description.strip() if body.description else None
         row.strategy_id = config.strategy.id
@@ -598,19 +766,244 @@ def update_saved_strategy(
             {"strategy_id": config.strategy.id, "name": name},
             _client_ip(request),
         )
-        return _public_saved_strategy(row)
+        return _public_saved_strategy(row, shared_id=_preset_share_id(session, row))
 
 
 @router.delete("/api/saved-strategies/{preset_id}", operation_id="deleteSavedStrategy")
 def delete_saved_strategy(preset_id: str, request: Request) -> dict[str, bool]:
     user = principal(request)
-    with session_scope(_factory(request)) as session:
-        row = session.get(SavedStrategy, preset_id)
-        if row is None or row.owner_id != user.id:
-            raise ApiError(404, "NOT_FOUND", "找不到该已保存策略。")
+    with session_scope(_factory(request), immediate=True) as session:
+        row = _owned_saved_strategy(session, user.id, preset_id)
+        shares = session.scalars(
+            select(SharedStrategy).where(
+                SharedStrategy.author_id == user.id,
+                SharedStrategy.source_preset_id == preset_id,
+            )
+        )
+        for share in shares:
+            share.source_preset_id = None
         session.delete(row)
         audit(session, user.id, "strategy_delete", preset_id, None, _client_ip(request))
     return {"deleted": True}
+
+
+@router.get("/api/strategy-plaza", operation_id="listPlazaStrategies")
+def list_plaza_strategies(
+    request: Request,
+    q: str = "",
+    strategy_id: str = "",
+    period: str = "",
+    scope: Literal["all", "mine"] = "all",
+    sort: Literal["recent", "popular"] = "recent",
+    limit: int = 50,
+) -> PlazaListOut:
+    user = principal(request)
+    query = select(SharedStrategy, User, func.count().over()).join(
+        User, SharedStrategy.author_id == User.id
+    )
+    if q:
+        query = query.where(
+            or_(
+                *(
+                    func.casefold(column).contains(q.casefold(), autoescape=True)
+                    for column in (
+                        SharedStrategy.name,
+                        SharedStrategy.description,
+                        User.display_name,
+                        User.username,
+                    )
+                )
+            )
+        )
+    if strategy_id:
+        query = query.where(SharedStrategy.strategy_id == strategy_id)
+    if period:
+        query = query.where(SharedStrategy.period == period)
+    if scope == "mine":
+        query = query.where(SharedStrategy.author_id == user.id)
+    if sort == "popular":
+        query = query.order_by(SharedStrategy.imports_count.desc())
+    query = query.order_by(SharedStrategy.updated_at.desc(), SharedStrategy.id.desc())
+    with session_scope(_factory(request)) as session:
+        rows = session.execute(query.limit(max(1, min(limit, 100)))).all()
+        imported_ids = {
+            share_id: preset_id
+            for share_id, preset_id in session.execute(
+                select(SavedStrategy.imported_from_id, SavedStrategy.id).where(
+                    SavedStrategy.owner_id == user.id,
+                    SavedStrategy.imported_from_id.is_not(None),
+                )
+            )
+        }
+        return PlazaListOut(
+            items=[
+                _public_plaza_item(
+                    row, author, user, imported_preset_id=imported_ids.get(row.id)
+                )
+                for row, author, _ in rows
+            ],
+            total=rows[0][2] if rows else 0,
+        )
+
+
+def _plaza_share_input(
+    body: PlazaShareIn, preset: SavedStrategy | None
+) -> SavedStrategyIn:
+    if body.strategy is None:
+        if preset is None:
+            raise ApiError(
+                422,
+                "VALIDATION_ERROR",
+                "请提供要分享的策略方案。",
+                {"field": "strategy"},
+            )
+        return _stored_strategy_input(preset, overrides=body)
+    if not body.name:
+        raise ApiError(422, "VALIDATION_ERROR", "请输入策略名称。", {"field": "name"})
+    if body.period is None:
+        raise ApiError(422, "VALIDATION_ERROR", "请选择K线周期。", {"field": "period"})
+    return SavedStrategyIn.model_validate(
+        body.model_dump(exclude={"source_preset_id"}, exclude_none=True)
+    )
+
+
+@router.post("/api/strategy-plaza", status_code=201, operation_id="sharePlazaStrategy")
+def share_plaza_strategy(body: PlazaShareIn, request: Request) -> PlazaItemOut:
+    user = principal(request)
+    with session_scope(_factory(request), immediate=True) as session:
+        preset = (
+            _owned_saved_strategy(session, user.id, body.source_preset_id)
+            if body.source_preset_id is not None
+            else None
+        )
+        snapshot = _plaza_share_input(body, preset)
+        config, name = _validate_saved_strategy(snapshot)
+        now = utcnow()
+        row = None
+        if preset is not None:
+            row = session.scalar(
+                select(SharedStrategy).where(
+                    SharedStrategy.author_id == user.id,
+                    SharedStrategy.source_preset_id == preset.id,
+                )
+            )
+        action = "plaza_update"
+        if row is None:
+            count = session.scalar(
+                select(func.count())
+                .select_from(SharedStrategy)
+                .where(SharedStrategy.author_id == user.id)
+            )
+            if int(count or 0) >= 100:
+                raise ApiError(429, "QUEUE_FULL", "分享的策略数量已达上限（100 个）。")
+            row = SharedStrategy(
+                id=new_id(),
+                author_id=user.id,
+                source_preset_id=body.source_preset_id,
+                imports_count=0,
+                created_at=now,
+            )
+            session.add(row)
+            action = "plaza_share"
+        row.name = name
+        row.description = snapshot.description.strip() if snapshot.description else None
+        row.strategy_id = config.strategy.id
+        row.params_json = json.dumps(
+            config.strategy.params.model_dump(mode="json"), ensure_ascii=False
+        )
+        row.period = snapshot.period
+        row.capital = config.capital
+        row.fee_bps = config.fee_bps
+        row.slippage_bps = config.slippage_bps
+        row.updated_at = now
+        audit(
+            session,
+            user.id,
+            action,
+            row.id,
+            {"strategy_id": row.strategy_id, "name": name},
+            _client_ip(request),
+        )
+        imported = _imported_preset(session, user.id, row.id)
+        return _public_plaza_item(
+            row, user, user, imported_preset_id=imported.id if imported else None
+        )
+
+
+@router.post(
+    "/api/strategy-plaza/{share_id}/import",
+    status_code=201,
+    operation_id="importPlazaStrategy",
+)
+def import_plaza_strategy(share_id: str, request: Request) -> PlazaImportOut:
+    user = principal(request)
+    with session_scope(_factory(request), immediate=True) as session:
+        result = session.execute(
+            select(SharedStrategy, User)
+            .join(User, SharedStrategy.author_id == User.id)
+            .where(SharedStrategy.id == share_id)
+        ).one_or_none()
+        if result is None:
+            raise ApiError(404, "NOT_FOUND", "找不到该分享策略。")
+        share, author = result
+        existing = _imported_preset(session, user.id, share.id)
+        if existing is not None:
+            return PlazaImportOut(
+                preset=_public_saved_strategy(
+                    existing, shared_id=_preset_share_id(session, existing)
+                ),
+                item=_public_plaza_item(
+                    share, author, user, imported_preset_id=existing.id
+                ),
+                already_imported=True,
+            )
+        _check_saved_strategy_quota(session, user.id)
+        _validate_saved_strategy(_stored_strategy_input(share))
+        now = utcnow()
+        created = SavedStrategy(
+            id=new_id(),
+            owner_id=user.id,
+            imported_from_id=share.id,
+            name=share.name,
+            description=share.description,
+            strategy_id=share.strategy_id,
+            params_json=share.params_json,
+            period=share.period,
+            capital=share.capital,
+            fee_bps=share.fee_bps,
+            slippage_bps=share.slippage_bps,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(created)
+        share.imports_count = int(share.imports_count or 0) + 1
+        audit(
+            session,
+            user.id,
+            "plaza_import",
+            share.id,
+            {"preset_id": created.id, "strategy_id": share.strategy_id},
+            _client_ip(request),
+        )
+        return PlazaImportOut(
+            preset=_public_saved_strategy(created),
+            item=_public_plaza_item(share, author, user, imported_preset_id=created.id),
+            already_imported=False,
+        )
+
+
+@router.delete("/api/strategy-plaza/{share_id}", operation_id="deletePlazaStrategy")
+def delete_plaza_strategy(share_id: str, request: Request) -> PlazaDeleteOut:
+    user = principal(request)
+    with session_scope(_factory(request), immediate=True) as session:
+        row = session.get(SharedStrategy, share_id)
+        if row is None:
+            raise ApiError(404, "NOT_FOUND", "找不到该分享策略。")
+        if row.author_id != user.id and user.role != "admin":
+            raise ApiError(403, "NOT_ALLOWED", "无权取消他人分享的策略。")
+        session.delete(row)
+        audit(session, user.id, "plaza_unshare", share_id, None, _client_ip(request))
+    return PlazaDeleteOut(deleted=True)
 
 
 def _quote_online(session: Session) -> bool:

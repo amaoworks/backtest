@@ -17,12 +17,16 @@ export function StrategyStudio({
   savedStrategies,
   activePresetId,
   fieldError,
+  message,
   submitting,
   onChange,
   onSaveStrategy,
   onUpdateStrategy,
   onApplyStrategy,
   onDeleteStrategy,
+  onShareStrategy,
+  onUnshareStrategy,
+  onOpenPlaza,
   onRunAndInspect,
 }: {
   form: SetupInput;
@@ -30,6 +34,7 @@ export function StrategyStudio({
   savedStrategies: SavedStrategyItem[];
   activePresetId: string | null;
   fieldError: { field: string; message: string } | null;
+  message: string;
   submitting: boolean;
   onChange: (next: SetupInput) => void;
   onSaveStrategy: (name: string, description: string) => Promise<void>;
@@ -40,6 +45,9 @@ export function StrategyStudio({
   ) => Promise<void>;
   onApplyStrategy: (preset: SavedStrategyItem) => void;
   onDeleteStrategy: (id: string) => Promise<void>;
+  onShareStrategy: (preset: SavedStrategyItem) => Promise<void>;
+  onUnshareStrategy: (sharedId: string) => Promise<void>;
+  onOpenPlaza: () => void;
   onRunAndInspect: () => void;
 }) {
   const activeStrategy = strategies.find((item) => item.id === form.strategyId);
@@ -94,6 +102,11 @@ export function StrategyStudio({
         </div>
 
         <div className="rail-section">
+          {message ? (
+            <p className="notice" role="status">
+              {message}
+            </p>
+          ) : null}
           <StrategyPresets
             form={form}
             strategies={strategies}
@@ -104,6 +117,9 @@ export function StrategyStudio({
             onUpdateExisting={onUpdateStrategy}
             onApply={onApplyStrategy}
             onDelete={onDeleteStrategy}
+            onShare={onShareStrategy}
+            onUnshare={onUnshareStrategy}
+            onOpenPlaza={onOpenPlaza}
           />
         </div>
       </aside>

@@ -33,11 +33,12 @@ def api_stack(tmp_path: Path):
         oidc_issuer=issuer,
         oidc_client_id="backtest",
         oidc_client_secret="backtest-secret",
+        oidc_admin_groups="backtest-admin",
     )
     app = create_app(settings, quote_client=RecordingQuote())
     server, _ = _serve(app, port=port, cert=cert, key=key)
     try:
-        yield {"base": base, "provider": oidc}
+        yield {"base": base, "provider": oidc, "db_url": settings.sqlite_url()}
     finally:
         server.should_exit = True
         oidc.stop()

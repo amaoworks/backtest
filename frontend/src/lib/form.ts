@@ -270,6 +270,27 @@ export function validateStrategyParams(
   return null;
 }
 
+const executionSchema = z.object({
+  capital: z
+    .number("请输入有效的初始资金。")
+    .refine(
+      (value) => Number.isFinite(value) && value >= 1 && value <= 1_000_000_000,
+      "初始资金必须在 1 和 1000000000 之间。",
+    ),
+  feeBps: z
+    .number("请输入有效的费率。")
+    .refine(
+      (value) => Number.isFinite(value) && value >= 0 && value <= 100,
+      "费率必须在 0 和 100 个基点之间。",
+    ),
+  slippageBps: z
+    .number("请输入有效的滑点。")
+    .refine(
+      (value) => Number.isFinite(value) && value >= 0 && value <= 100,
+      "滑点必须在 0 和 100 个基点之间。",
+    ),
+});
+
 const setupSchema = z
   .object({
     label: z.string().max(48, "任务标签最多 48 个字。").optional(),
@@ -280,25 +301,7 @@ const setupSchema = z
     uploadId: z.string(),
     start: z.string().min(1, "开始日期必须早于或等于结束日期。"),
     end: z.string().min(1, "开始日期必须早于或等于结束日期。"),
-    capital: z
-      .number()
-      .refine(
-        (value) =>
-          Number.isFinite(value) && value >= 1 && value <= 1_000_000_000,
-        "初始资金必须在 1 和 1000000000 之间。",
-      ),
-    feeBps: z
-      .number()
-      .refine(
-        (value) => Number.isFinite(value) && value >= 0 && value <= 100,
-        "费率必须在 0 和 100 个基点之间。",
-      ),
-    slippageBps: z
-      .number()
-      .refine(
-        (value) => Number.isFinite(value) && value >= 0 && value <= 100,
-        "滑点必须在 0 和 100 个基点之间。",
-      ),
+    ...executionSchema.shape,
   })
   .superRefine((input, ctx) => {
     if (input.start > input.end) {
@@ -326,6 +329,35 @@ const setupSchema = z
       });
     }
   });
+
+export function validateStrategySetup(
+  input: SetupInput,
+  definition: StrategySchema | undefined,
+): FieldError | null {
+  if (!definition)
+    return { ok: false, field: "strategyId", message: "策略目录不可用。" };
+  const period = lockedPeriod(definition, input.period);
+  if (!definition.periods.includes(period))
+    return { ok: false, field: "period", message: "该策略不支持当前周期。" };
+  const parsed = executionSchema.safeParse(input);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return { ok: false, field: String(issue.path[0]), message: issue.message };
+  }
+  for (const [field, value, step, label] of [
+    ["capital", input.capital, 0.01, "初始资金"],
+    ["feeBps", input.feeBps, 0.1, "费率"],
+    ["slippageBps", input.slippageBps, 0.1, "滑点"],
+  ] as const) {
+    if (!multipleOf(value, step))
+      return { ok: false, field, message: `${label}的步长必须为 ${step}。` };
+  }
+  return validateStrategyParams(
+    definition,
+    strategyParams(input, definition),
+    period,
+  );
+}
 
 export function validateSetup(
   input: SetupInput,

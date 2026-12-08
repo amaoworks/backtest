@@ -80,6 +80,9 @@ export function SetupPanel({
   onUpdateStrategy,
   onApplyStrategy,
   onDeleteStrategy,
+  onShareStrategy,
+  onUnshareStrategy,
+  onOpenPlaza,
   onCancelJob,
   onRerunJob,
 }: {
@@ -111,6 +114,9 @@ export function SetupPanel({
   ) => Promise<void>;
   onApplyStrategy: (preset: SavedStrategyItem) => void;
   onDeleteStrategy: (id: string) => Promise<void>;
+  onShareStrategy: (preset: SavedStrategyItem) => Promise<void>;
+  onUnshareStrategy: (sharedId: string) => Promise<void>;
+  onOpenPlaza: () => void;
   onCancelJob: (jobId: string) => void;
   onRerunJob: (jobId: string) => void;
 }) {
@@ -699,6 +705,9 @@ export function SetupPanel({
                 onUpdateExisting={onUpdateStrategy}
                 onApply={onApplyStrategy}
                 onDelete={onDeleteStrategy}
+                onShare={onShareStrategy}
+                onUnshare={onUnshareStrategy}
+                onOpenPlaza={onOpenPlaza}
               />
             </div>
           ) : null}

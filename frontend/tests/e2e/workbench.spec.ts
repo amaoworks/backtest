@@ -279,6 +279,158 @@ test("symbol search, batch import, and saved strategies persist across reloads",
   expect(errors).toEqual([]);
 });
 
+test("strategy plaza shares, imports, publishes, loads and unshares presets", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const presetName = "广场双均线方案";
+  const directName = "广场直接发布方案";
+  const nav = page.getByRole("navigation", { name: "主工作区切换" });
+  const plazaNav = nav.getByRole("button", { name: /^策略广场/ });
+  const chartNav = nav.getByRole("button", { name: "图表工作台" });
+  const presetList = page.getByLabel("已保存方案列表");
+  const presetCard = presetList
+    .locator(".preset-card")
+    .filter({ hasText: presetName });
+  const sharedCard = page
+    .getByTestId("plaza-card")
+    .filter({ hasText: presetName });
+  const directCard = page
+    .getByTestId("plaza-card")
+    .filter({ hasText: directName });
+
+  await page.goto("/");
+  await page.getByRole("link", { name: "使用 YPASS 登录" }).click();
+  await expect(page.getByRole("button", { name: "运行回测" })).toBeVisible();
+  await page.getByLabel("周期").selectOption("1d");
+  await page.getByRole("tab", { name: "策略" }).click();
+  await page.getByLabel("策略", { exact: true }).selectOption("sma_cross");
+  await page.getByLabel("短均线").fill("8");
+  await page.getByLabel("长均线").fill("21");
+  await page.getByRole("button", { name: "保存当前策略" }).click();
+  await page.getByLabel("策略方案名称").fill(presetName);
+  await page.getByLabel("策略备注").fill("用于测试搜索的趋势方案");
+  await page.getByRole("button", { name: "另存为新策略" }).click();
+  await presetCard
+    .getByRole("button", { name: `分享方案 ${presetName}` })
+    .click();
+  await expect(presetCard.getByText("已分享", { exact: true })).toBeVisible();
+
+  await page.getByLabel("短均线").fill("9");
+  await page.getByRole("button", { name: "保存当前策略" }).click();
+  await page.getByRole("button", { name: `覆盖「${presetName}」` }).click();
+  await expect(presetCard).toContainText("MA 9/21");
+  await presetCard
+    .getByRole("button", { name: `同步分享方案 ${presetName}` })
+    .click();
+  await expect(page.getByRole("status")).toContainText(
+    `已同步「${presetName}」`,
+  );
+
+  await plazaNav.click();
+  await expect(page.getByRole("heading", { name: "策略广场" })).toBeVisible();
+  await expect(plazaNav.locator(".nav-count")).toHaveText("1");
+  await expect(sharedCard).toContainText("alice · 已被添加 0 次");
+  await expect(sharedCard).toContainText("MA 9/21");
+  await sharedCard.getByText("查看参数明细", { exact: true }).click();
+  await expect(
+    sharedCard.getByText("短均线：9", { exact: true }),
+  ).toBeVisible();
+  const search = page.getByLabel("搜索策略广场");
+  await search.fill("找不到的方案");
+  await expect(page.getByText("没有匹配的策略")).toBeVisible();
+  await search.fill("趋势方案");
+  await expect(sharedCard).toBeVisible();
+  await page.getByLabel("策略类型筛选").selectOption("buy_hold");
+  await expect(sharedCard).toHaveCount(0);
+  await page.getByLabel("策略类型筛选").selectOption("sma_cross");
+  await page.getByLabel("周期筛选").selectOption("1d");
+  await page
+    .getByRole("group", { name: "分享范围" })
+    .getByRole("button", { name: "我分享的" })
+    .click();
+  await page
+    .getByRole("group", { name: "排序方式" })
+    .getByRole("button", { name: "最多添加" })
+    .click();
+  await expect(sharedCard).toBeVisible();
+  await page.getByLabel("周期筛选").selectOption("5m");
+  await expect(page.getByText("没有匹配的策略")).toBeVisible();
+  await page.getByRole("button", { name: "清除筛选" }).click();
+
+  await chartNav.click();
+  await presetCard
+    .getByRole("button", { name: `删除方案 ${presetName}` })
+    .click();
+  await expect(presetCard).toHaveCount(0);
+  await plazaNav.click();
+  await sharedCard
+    .getByRole("button", { name: `添加策略 ${presetName}` })
+    .click();
+  await expect(sharedCard).toContainText("已被添加 1 次");
+  await expect(
+    sharedCard.getByRole("button", { name: `添加策略 ${presetName}` }),
+  ).toBeDisabled();
+  await expect(
+    sharedCard.getByText("已在我的策略", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("status")).toContainText(
+    `已添加「${presetName}」到已保存策略`,
+  );
+
+  await chartNav.click();
+  await expect(presetCard).toBeVisible();
+  await expect(page.getByLabel("短均线")).toHaveValue("9");
+  await page.getByRole("tab", { name: "行情" }).click();
+  await page.getByLabel("数据源").selectOption("upload");
+  await page.getByRole("tab", { name: "策略" }).click();
+  await page.getByLabel("策略", { exact: true }).selectOption("buy_hold");
+  await plazaNav.click();
+  await page.getByRole("button", { name: "分享当前策略" }).click();
+  const publish = page.getByTestId("plaza-publish-box");
+  await expect(publish.getByLabel("策略名称")).not.toHaveValue("");
+  await publish.getByLabel("策略名称").fill(directName);
+  await publish.getByLabel("策略说明（可选）").fill("直接分享买入持有");
+  await publish.getByRole("button", { name: "发布到策略广场" }).click();
+  await expect(page.getByRole("status")).toContainText(
+    `已发布「${directName}」`,
+  );
+  await expect(directCard).toContainText("直接分享买入持有");
+  await directCard
+    .getByRole("button", { name: `载入策略 ${directName}` })
+    .click();
+  await expect(page.getByLabel("策略", { exact: true })).toHaveValue(
+    "buy_hold",
+  );
+  await expect(page.getByRole("status").first()).toContainText(
+    `已从策略广场载入「${directName}」`,
+  );
+
+  await page.getByRole("tab", { name: "行情" }).click();
+  await expect(page.getByLabel("数据源")).toHaveValue("upload");
+  await page.getByLabel("上传 CSV").setInputFiles("public/sample-daily.csv");
+  await expect(page.getByRole("status").first()).toContainText("已上传行情");
+  await page.getByLabel("开始").fill("2024-01-02");
+  await page.getByLabel("结束").fill("2024-01-05");
+  await submitAndFinish(page);
+
+  await plazaNav.click();
+  await directCard
+    .getByRole("button", { name: `取消分享 ${directName}` })
+    .click();
+  await expect(directCard).toHaveCount(0);
+  await sharedCard
+    .getByRole("button", { name: `取消分享 ${presetName}` })
+    .click();
+  await expect(sharedCard).toHaveCount(0);
+  await chartNav.click();
+  await page.getByRole("tab", { name: "策略" }).click();
+  await expect(presetCard).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("strategy studio, new strategies, and rule builder run & reload as presets", async ({
   page,
 }) => {

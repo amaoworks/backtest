@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+from typing import Any
+
 from fastapi.responses import JSONResponse
 
 
@@ -14,6 +17,11 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.details = details
+
+
+def validation_message(error: Mapping[str, Any], fallback: str) -> str:
+    custom_error = (error.get("ctx") or {}).get("error")
+    return str(custom_error) if isinstance(custom_error, ValueError) else fallback
 
 
 def error_body(

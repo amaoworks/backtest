@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
-from backtest.api.errors import ApiError, error_response
+from backtest.api.errors import ApiError, error_response, validation_message
 from backtest.api.routes import health_payload, router
 from backtest.config import Settings
 from backtest.data.futu_client import HistoryClient
@@ -128,7 +128,7 @@ def create_app(
         message = "请求格式错误。"
         field = None
         if exc.errors():
-            message = str(exc.errors()[0].get("msg") or message)
+            message = validation_message(exc.errors()[0], message)
             loc = exc.errors()[0].get("loc") or ()
             field = ".".join(str(item) for item in loc if item != "body")
         details: dict[str, object] | None = {"field": field} if field else None

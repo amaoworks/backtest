@@ -1,3 +1,4 @@
+import type { components, operations } from "../../api/schema";
 import type { StrategyId, StrategyParams } from "../../lib/form";
 
 export interface FillLocation {
@@ -217,7 +218,21 @@ export interface SavedStrategyItem {
   slippage_bps: number;
   created_at: string | null;
   updated_at: string | null;
+  shared_id?: string | null;
+  imported_from_id?: string | null;
 }
+
+export type PlazaStrategyItem = components["schemas"]["PlazaItemOut"];
+export type PlazaListResponse = components["schemas"]["PlazaListOut"];
+export type PlazaImportResponse = Omit<
+  components["schemas"]["PlazaImportOut"],
+  "preset"
+> & { preset: SavedStrategyItem };
+type PlazaQuery = NonNullable<
+  operations["listPlazaStrategies"]["parameters"]["query"]
+>;
+export type PlazaScope = NonNullable<PlazaQuery["scope"]>;
+export type PlazaSort = NonNullable<PlazaQuery["sort"]>;
 
 export interface CompareResponse {
   overlay: boolean;
