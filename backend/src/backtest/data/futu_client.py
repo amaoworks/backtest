@@ -1,6 +1,6 @@
 # WebAPI 的 time_key 是 Unix 毫秒。这里把它格式化成美东墙钟时间，再交给
-# normalize_futu_rows。默认按 K 线开始时间解释，可用 FUTU_TIME_KEY_SEMANTICS 改为结束时间。
-# 该解释尚未用在线 WebAPI 对过同一根 K 线。
+# normalize_futu_rows。在线 5 分钟 K 线的时间是该根 K 线的结束时间
+# （常规交易日从 09:35 到 16:00），所以富途配置用 bar_end。
 import base64
 import hashlib
 import json
@@ -21,6 +21,7 @@ import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa
 
+from backtest.data.calendar import expected_labels, next_session
 from backtest.data.errors import DataError
 from backtest.strategies.schemas import Period
 
@@ -171,6 +172,52 @@ class FutuQuoteClient:
         adjustment: str,
         *,
         stop: threading.Event | None = None,
+    ) -> list[dict[str, object]]:
+        # 传入 start 时，接口仍最多返回 1000 根，并且 has_more 为 false、没有
+        # next_time。长区间要按已覆盖的最后交易日接着请求。
+        if start > end:
+            return []
+        found: dict[str, dict[str, object]] = {}
+        window_start = start
+        for _window in range(_MAX_PAGES):
+            _check_stop(stop)
+            if window_start > end:
+                break
+            rows = self._history_span(code, window_start, end, period, adjustment, stop)
+            if not rows:
+                break
+            added = False
+            last_key = ""
+            last_day: date | None = None
+            per_day: dict[date, int] = {}
+            for row in rows:
+                key = str(row["time_key"])
+                day = date.fromisoformat(key[:10])
+                per_day[day] = per_day.get(day, 0) + 1
+                if key not in found:
+                    found[key] = row
+                    added = True
+                if key >= last_key:
+                    last_key = key
+                    last_day = day
+            if not added or last_day is None:
+                break
+            nxt = _resume_after(window_start, last_day, per_day[last_day], end, period)
+            if nxt is None or nxt <= window_start or nxt > end:
+                break
+            window_start = nxt
+        else:
+            raise DataError("DATA_SOURCE_UNAVAILABLE", "富途历史 K 线分页未结束。")
+        return [found[key] for key in sorted(found)]
+
+    def _history_span(
+        self,
+        code: str,
+        start: date,
+        end: date,
+        period: Period,
+        adjustment: str,
+        stop: threading.Event | None,
     ) -> list[dict[str, object]]:
         # 分 K 的 end 是该日 00:00，不含当天。要包含 end 当日，截止日要改成次日。
         query_end = end if period == "1d" else end + timedelta(days=1)
@@ -467,6 +514,42 @@ class FutuQuoteClient:
             self._sleep(delay)
         else:
             stop.wait(delay)
+
+
+def _session_bars(day: date, period: Period) -> int:
+    if period == "1d":
+        return 1
+    return len(expected_labels(day, period))
+
+
+def _session_after(day: date) -> date | None:
+    try:
+        return next_session(day + timedelta(days=1))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _resume_after(
+    window_start: date,
+    last_day: date,
+    last_count: int,
+    end: date,
+    period: Period,
+) -> date | None:
+    """Where to start the next request after a page that did not reach `end`.
+
+    A full session means the following session is next. A partial session that
+    starts after this window is requested again. A partial window-start day
+    cannot be resumed by date, so the following session is used instead.
+    """
+    complete = last_count >= max(_session_bars(last_day, period), 1)
+    if last_day < end:
+        if not complete and last_day > window_start:
+            return last_day
+        return _session_after(last_day)
+    if not complete and last_day > window_start:
+        return last_day
+    return None
 
 
 def _autype(adjustment: str) -> str:

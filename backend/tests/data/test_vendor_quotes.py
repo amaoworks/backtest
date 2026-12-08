@@ -16,6 +16,7 @@ from backtest.config import Settings
 from backtest.data.errors import DataError
 from backtest.data.futu_client import HttpResult
 from backtest.data.massive_client import MassiveQuoteClient
+from backtest.data.normalize import normalize_futu_rows
 from backtest.data.quote_config import CompositeQuoteClient
 from backtest.data.tiingo_client import TiingoQuoteClient
 from backtest.db.models import QuotePolicy
@@ -620,6 +621,14 @@ def test_composite_shifts_futu_bar_end_and_keeps_daily_dates(tmp_path: Path) -> 
     intraday = client.history_rows("US.AAPL", DAY, DAY, "5m", "none")
     daily = client.history_rows("US.AAPL", DAY, DAY, "1d", "none")
     assert intraday[0]["time_key"] == "2024-01-02 09:30:00"
+    bars = normalize_futu_rows(
+        intraday,
+        symbol="US.AAPL",
+        period="5m",
+        adjustment="none",
+        time_semantics="bar_start",
+    )
+    assert bars[0].time_label == "09:35"
     assert daily[0]["time_key"] == "2024-01-02 00:00:00"
     assert daily[0]["close"] == 8
     client.close()

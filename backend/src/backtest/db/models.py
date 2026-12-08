@@ -232,7 +232,7 @@ class FutuSetting(Base):
     encrypted_private_key: Mapped[str | None] = mapped_column(Text, default=None)
     sign_alg: Mapped[str] = mapped_column(default="Ed25519")
     rate_limit_per_30s: Mapped[int] = mapped_column(default=40)
-    time_key_semantics: Mapped[str] = mapped_column(default="bar_start")
+    time_key_semantics: Mapped[str] = mapped_column(default="bar_end")
     version: Mapped[int] = mapped_column(default=1)
     updated_by: Mapped[str | None] = mapped_column(default=None)
     updated_at: Mapped[datetime]

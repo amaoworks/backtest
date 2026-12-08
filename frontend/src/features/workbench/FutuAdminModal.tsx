@@ -329,8 +329,8 @@ function FutuAdminForm({
               setTimeSemantics(event.target.value as "bar_start" | "bar_end")
             }
           >
+            <option value="bar_end">K 线结束时间（bar_end，WebAPI 5 分钟）</option>
             <option value="bar_start">K 线开始时间（bar_start）</option>
-            <option value="bar_end">K 线结束时间（bar_end）</option>
           </select>
         </label>
       </div>

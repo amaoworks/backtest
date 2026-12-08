@@ -1293,6 +1293,172 @@ def test_futu_client_clock_sync_auth_error_and_retry_modes() -> None:
     retry_client.close()
 
 
+def test_futu_history_continues_after_a_capped_page_without_cursor() -> None:
+    from urllib.parse import parse_qs, urlsplit
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from backtest.data.futu_client import HttpResult
+
+    key = Ed25519PrivateKey.generate()
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    calls: list[str] = []
+
+    def minute_bars(day: date, limit: int | None = None) -> list[dict[str, object]]:
+        cursor = datetime.combine(day, datetime.min.time(), ET).replace(
+            hour=9, minute=35
+        )
+        close = cursor.replace(hour=16, minute=0)
+        rows: list[dict[str, object]] = []
+        while cursor <= close:
+            rows.append(
+                {
+                    "time_key": int(cursor.timestamp() * 1000),
+                    "date": int(day.strftime("%Y%m%d")),
+                    "open": 100,
+                    "high": 101,
+                    "low": 99,
+                    "close": 100,
+                    "volume": 10,
+                }
+            )
+            cursor += timedelta(minutes=5)
+            if limit is not None and len(rows) >= limit:
+                break
+        return rows
+
+    def sender(
+        _method: str, url: str, _headers: dict[str, str], _body: bytes | None
+    ) -> HttpResult:
+        query = parse_qs(urlsplit(url).query)
+        start = date.fromisoformat(query["start"][0])
+        calls.append(start.isoformat())
+        if start == date(2024, 1, 2):
+            listed = minute_bars(date(2024, 1, 2)) + minute_bars(date(2024, 1, 3), 10)
+        elif start == date(2024, 1, 3):
+            listed = minute_bars(date(2024, 1, 3))
+        else:
+            listed = []
+        return HttpResult(
+            200,
+            {},
+            {
+                "ret_code": 0,
+                "data": {"kline_list": listed, "volume_precision": 0},
+                "pagination": {"has_more": False},
+            },
+        )
+
+    client = FutuQuoteClient(
+        api_key="app-key",
+        private_key_pem=pem,
+        sender=sender,  # type: ignore[arg-type]
+        sync_clock=False,
+    )
+    rows = client.history_rows(
+        "US.SPY", date(2024, 1, 2), date(2024, 1, 3), "5m", "qfq"
+    )
+    assert calls == ["2024-01-02", "2024-01-03"]
+    assert rows[0]["time_key"] == "2024-01-02 09:35:00"
+    assert rows[-1]["time_key"] == "2024-01-03 16:00:00"
+    assert len(rows) == 78 * 2
+
+    daily_calls: list[str] = []
+
+    def daily_sender(
+        _method: str, url: str, _headers: dict[str, str], _body: bytes | None
+    ) -> HttpResult:
+        query = parse_qs(urlsplit(url).query)
+        start = date.fromisoformat(query["start"][0])
+        daily_calls.append(start.isoformat())
+        if start > date(2024, 1, 3):
+            listed = []
+        else:
+            listed = [
+                {
+                    "time_key": int(
+                        datetime.combine(start, datetime.min.time(), ET).timestamp()
+                        * 1000
+                    ),
+                    "date": int(start.strftime("%Y%m%d")),
+                    "open": 1,
+                    "high": 1,
+                    "low": 1,
+                    "close": 1,
+                    "volume": 1,
+                }
+            ]
+        return HttpResult(
+            200,
+            {},
+            {
+                "ret_code": 0,
+                "data": {"kline_list": listed, "volume_precision": 0},
+                "pagination": {"has_more": False},
+            },
+        )
+
+    daily = FutuQuoteClient(
+        api_key="app-key",
+        private_key_pem=pem,
+        sender=daily_sender,  # type: ignore[arg-type]
+        sync_clock=False,
+    )
+    daily_rows = daily.history_rows(
+        "US.SPY", date(2024, 1, 2), date(2024, 1, 5), "1d", "none"
+    )
+    assert [row["time_key"][:10] for row in daily_rows] == [
+        "2024-01-02",
+        "2024-01-03",
+    ]
+    assert daily_calls == ["2024-01-02", "2024-01-03", "2024-01-04"]
+    client.close()
+    daily.close()
+
+
+def test_migration_marks_webapi_time_key_as_bar_end(tmp_path: Path) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    url = f"sqlite:///{tmp_path / 'app.db'}"
+    config = Config()
+    config.set_main_option(
+        "script_location",
+        str(
+            Path(__file__).resolve().parents[2]
+            / "src"
+            / "backtest"
+            / "db"
+            / "migrations"
+        ),
+    )
+    config.set_main_option("sqlalchemy.url", url)
+    command.upgrade(config, "0007_strategy_plaza")
+    with sqlite3.connect(tmp_path / "app.db") as conn:
+        conn.execute(
+            """
+            INSERT INTO futu_settings (
+                id, api_base, api_key, sign_alg, rate_limit_per_30s,
+                time_key_semantics, version, updated_at
+            ) VALUES (
+                1, 'https://webapi.futunn.com', 'key', 'Ed25519', 40,
+                'bar_start', 3, '2026-05-01 00:00:00'
+            )
+            """
+        )
+    command.upgrade(config, "head")
+    with sqlite3.connect(tmp_path / "app.db") as conn:
+        row = conn.execute(
+            "SELECT time_key_semantics, version FROM futu_settings WHERE id = 1"
+        ).fetchone()
+    assert row == ("bar_end", 4)
+
+
 def test_futu_client_concurrent_calls_are_thread_safe() -> None:
     from concurrent.futures import ThreadPoolExecutor
 

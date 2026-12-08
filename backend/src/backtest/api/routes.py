@@ -204,7 +204,7 @@ class AdminFutuConfigIn(BaseModel):
     clear_private_key: bool = False
     sign_alg: Literal["Ed25519", "RSA-SHA256"] = "Ed25519"
     rate_limit_per_30s: Annotated[int, Field(ge=1, le=100)] = 40
-    time_key_semantics: Literal["bar_start", "bar_end"] = "bar_start"
+    time_key_semantics: Literal["bar_start", "bar_end"] = "bar_end"
 
 
 class AdminFutuTestIn(BaseModel):

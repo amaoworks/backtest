@@ -409,6 +409,7 @@ class CompositeQuoteClient:
 
     @property
     def time_semantics(self) -> str:
+        # history_rows rewrites a bar-end source to bar-start timestamps.
         return "bar_start"
 
     @property
